@@ -1,0 +1,31 @@
+name: ug-utag-db-transport
+
+services:
+  postgres-tunnel:
+    image: ug-utag-db-transport:1
+    build:
+      context: ./image
+      args:
+        TRANSPORT_UID: ${DB_TRANSPORT_UID:?Set the credential owner UID}
+        TRANSPORT_GID: ${DB_TRANSPORT_GID:?Set the credential owner GID}
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:nodev,nosuid
+    volumes:
+      - type: bind
+        source: ${DB_TRANSPORT_CREDENTIALS:?Set the protected credentials directory}
+        target: /run/utag-db-ssh
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      portal:
+        aliases: ["utagdb2-private"]
+    restart: unless-stopped
+
+networks:
+  portal:
+    external: true
+    name: ${DB_TRANSPORT_NETWORK:-ug-utag-portal_default}

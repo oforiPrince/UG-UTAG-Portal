@@ -233,6 +233,13 @@ compose() {
     "$@"
 }
 
+postgres_client() {
+  local tool="$1"
+  shift
+  POSTGRES_CLIENT_IMAGE="${postgres_client_image}" \
+    compose run --rm --no-deps -T --entrypoint "${tool}" postgres-client "$@"
+}
+
 wait_for_http() {
   local url="$1" attempts="${2:-90}" i
   for ((i = 1; i <= attempts; i++)); do
@@ -334,6 +341,9 @@ if values.get("DEBUG", "false").casefold() != "false":
 
 secret("APP_SECRET_KEY", 32)
 secret("POSTGRES_PASSWORD", 24)
+if values.get("APP_POSTGRES_USER") or values.get("APP_POSTGRES_PASSWORD"):
+    need("APP_POSTGRES_USER")
+    secret("APP_POSTGRES_PASSWORD", 24)
 secret("RABBITMQ_DEFAULT_PASS", 24)
 secret("S3_SECRET_KEY", 24)
 
@@ -436,6 +446,10 @@ compose run --rm --no-deps production-check
 for service in postgres redis rabbitmq; do
   wait_for_service "${service}" 10
 done
+# Backup runs before building the candidate, which may change the image tag.
+postgres_client_image="$(docker inspect --format '{{.Image}}' "$(compose ps -q postgres)")"
+postgres_client psql --no-psqlrc --no-password --set ON_ERROR_STOP=1 \
+  --command 'SELECT 1' </dev/null >/dev/null
 
 if [[ "${DRY_RUN}" -eq 1 ]]; then
   log "Dry run passed: commit, secure configuration, Compose configuration, data services, backup mount, and disk checks are valid."
@@ -460,17 +474,10 @@ mkdir -p "${database_backup_directory}"
 chmod 700 "${database_backup_directory}"
 database_name="ug-utag-predeploy-${deploy_id}.dump"
 database_backup="${database_backup_directory}/${database_name}"
-container_dump="/tmp/${database_name}"
-compose exec -T postgres pg_dump \
-  --username "$(env_value POSTGRES_USER)" \
-  --dbname "$(env_value POSTGRES_DB)" \
-  --format custom \
-  --no-owner \
-  --file "${container_dump}"
-compose exec -T postgres test -s "${container_dump}"
-compose exec -T postgres pg_restore --list "${container_dump}" >/dev/null
-compose cp "postgres:${container_dump}" "${database_backup}.partial"
-compose exec -T postgres rm -f "${container_dump}"
+postgres_client pg_dump --no-password --format custom --no-owner \
+  </dev/null > "${database_backup}.partial"
+[[ -s "${database_backup}.partial" ]] || die "PostgreSQL dump is empty"
+postgres_client pg_restore --exit-on-error --file=/dev/null < "${database_backup}.partial"
 mv "${database_backup}.partial" "${database_backup}"
 sha256sum "${database_backup}" > "${database_backup}.sha256"
 log "Verified database backup: ${database_backup}"

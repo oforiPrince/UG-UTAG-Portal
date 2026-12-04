@@ -74,11 +74,34 @@ POSTGRES_SSLMODE=require
 ```
 
 `POSTGRES_HOST_PORT` only publishes the local fallback container on the host;
-it does not select the application database. Production preflight rejects an
-external `POSTGRES_HOST` unless `POSTGRES_SSLMODE` is `require` or
+it does not select the application database. The deployer checks and backs up
+the configured database using the same host, port, and TLS mode as the API.
+Production preflight rejects an external `POSTGRES_HOST` unless
+`POSTGRES_SSLMODE` is `require` or
 `verify-full`. Restrict the database firewall and `pg_hba.conf` to the web
 server address, verify a restorable dump before switching, and retain the old
 database volume until the rollback window has closed.
+
+On a database host that listens only on localhost, run the [private SSH
+transport](../ops/db-transport/compose.yml) as a separate Compose project on the
+web host. Give the transport its own key restricted to a fixed PostgreSQL
+stream from the web host's source IP, and pin the database host key. Provide the
+transport's UID, GID, and host directory containing its SSH config, identity,
+and known hosts through `DB_TRANSPORT_UID`, `DB_TRANSPORT_GID`, and
+`DB_TRANSPORT_CREDENTIALS`. The transport publishes no host port.
+
+Set `POSTGRES_HOST=utagdb2-private`, `POSTGRES_PORT=5432`, and
+`POSTGRES_SSLMODE=require` for that route. Set `APP_POSTGRES_USER` and
+`APP_POSTGRES_PASSWORD` in the protected production environment file to keep
+the application login separate from the local PostgreSQL service credentials.
+
+For an external database, [backup.sh](../ops/db-transport/backup.sh) on the web
+host can create an off-host encrypted database archive. Give the job a protected
+`backup-credentials/pgpass`, GPG recipient fingerprint in `recipient.txt`,
+public key in `backup-keyring`, installed `DB_BACKUP_IMAGE`, and protected
+`DB_ARCHIVE_DIRECTORY`. Keep the recovery key off the web host. Verify archive
+decryption and restoration before using the job as a recovery source. This job
+covers PostgreSQL. The object store still needs its own independent backup.
 
 ## Object backup modes
 
