@@ -61,6 +61,25 @@ unplanned outage while protected storage is being repaired.
 Keep `/opt/utag_ug_website/UG-UTAG-Portal-modern/.env` at mode `600`. Do not
 commit, copy into release folders, print, or attach this file to tickets.
 
+## Private database host
+
+The application connects to the Compose PostgreSQL service by default. To use a
+PostgreSQL server on the private network, set these values in the protected
+production `.env`:
+
+```dotenv
+POSTGRES_HOST=10.2.2.129
+POSTGRES_PORT=5432
+POSTGRES_SSLMODE=require
+```
+
+`POSTGRES_HOST_PORT` only publishes the local fallback container on the host;
+it does not select the application database. Production preflight rejects an
+external `POSTGRES_HOST` unless `POSTGRES_SSLMODE` is `require` or
+`verify-full`. Restrict the database firewall and `pg_hba.conf` to the web
+server address, verify a restorable dump before switching, and retain the old
+database volume until the rollback window has closed.
+
 ## Object backup modes
 
 The default `OBJECT_BACKUP_MODE=mirror` incrementally copies the media bucket to
