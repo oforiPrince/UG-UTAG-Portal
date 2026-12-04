@@ -21,6 +21,19 @@ services:
       retries: 10
     restart: unless-stopped
 
+  postgres-client:
+    image: ${POSTGRES_CLIENT_IMAGE:-ug-utag-portal-postgres:18.4}
+    pull_policy: never
+    profiles: ["maintenance"]
+    environment:
+      PGHOST: ${POSTGRES_HOST:-postgres}
+      PGPORT: ${POSTGRES_PORT:-5432}
+      PGDATABASE: ${POSTGRES_DB:-utag_portal}
+      PGUSER: ${APP_POSTGRES_USER:-${POSTGRES_USER:-utag}}
+      PGPASSWORD: ${APP_POSTGRES_PASSWORD:-${POSTGRES_PASSWORD:-change-me}}
+      PGSSLMODE: ${POSTGRES_SSLMODE:-prefer}
+      PGCONNECT_TIMEOUT: "10"
+
   redis:
     image: redis:8.8-alpine
     command: ["redis-server", "--appendonly", "yes"]
@@ -124,7 +137,7 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-utag}:${POSTGRES_PASSWORD:-change-me}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-utag_portal}?sslmode=${POSTGRES_SSLMODE:-prefer}
+      DATABASE_URL: &application_database_url postgresql+psycopg://${APP_POSTGRES_USER:-${POSTGRES_USER:-utag}}:${APP_POSTGRES_PASSWORD:-${POSTGRES_PASSWORD:-change-me}}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-utag_portal}?sslmode=${POSTGRES_SSLMODE:-prefer}
       REDIS_URL: redis://redis:6379/0
       CELERY_BROKER_URL: amqp://${RABBITMQ_DEFAULT_USER:-utag}:${RABBITMQ_DEFAULT_PASS:-change-me}@rabbitmq:5672/${RABBITMQ_DEFAULT_VHOST:-utag}
       CELERY_RESULT_BACKEND: redis://redis:6379/1
@@ -160,7 +173,7 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-utag}:${POSTGRES_PASSWORD:-change-me}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-utag_portal}?sslmode=${POSTGRES_SSLMODE:-prefer}
+      DATABASE_URL: *application_database_url
       REDIS_URL: redis://redis:6379/0
       CELERY_BROKER_URL: amqp://${RABBITMQ_DEFAULT_USER:-utag}:${RABBITMQ_DEFAULT_PASS:-change-me}@rabbitmq:5672/${RABBITMQ_DEFAULT_VHOST:-utag}
       CELERY_RESULT_BACKEND: redis://redis:6379/1
@@ -195,7 +208,7 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-utag}:${POSTGRES_PASSWORD:-change-me}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-utag_portal}?sslmode=${POSTGRES_SSLMODE:-prefer}
+      DATABASE_URL: *application_database_url
       REDIS_URL: redis://redis:6379/0
       CELERY_BROKER_URL: amqp://${RABBITMQ_DEFAULT_USER:-utag}:${RABBITMQ_DEFAULT_PASS:-change-me}@rabbitmq:5672/${RABBITMQ_DEFAULT_VHOST:-utag}
       CELERY_RESULT_BACKEND: redis://redis:6379/1
