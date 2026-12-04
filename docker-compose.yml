@@ -124,7 +124,7 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-utag}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-utag_portal}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-utag}:${POSTGRES_PASSWORD:-change-me}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-utag_portal}?sslmode=${POSTGRES_SSLMODE:-prefer}
       REDIS_URL: redis://redis:6379/0
       CELERY_BROKER_URL: amqp://${RABBITMQ_DEFAULT_USER:-utag}:${RABBITMQ_DEFAULT_PASS:-change-me}@rabbitmq:5672/${RABBITMQ_DEFAULT_VHOST:-utag}
       CELERY_RESULT_BACKEND: redis://redis:6379/1
@@ -160,7 +160,7 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-utag}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-utag_portal}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-utag}:${POSTGRES_PASSWORD:-change-me}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-utag_portal}?sslmode=${POSTGRES_SSLMODE:-prefer}
       REDIS_URL: redis://redis:6379/0
       CELERY_BROKER_URL: amqp://${RABBITMQ_DEFAULT_USER:-utag}:${RABBITMQ_DEFAULT_PASS:-change-me}@rabbitmq:5672/${RABBITMQ_DEFAULT_VHOST:-utag}
       CELERY_RESULT_BACKEND: redis://redis:6379/1
@@ -195,7 +195,7 @@ services:
       - path: .env
         required: false
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-utag}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-utag_portal}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-utag}:${POSTGRES_PASSWORD:-change-me}@${POSTGRES_HOST:-postgres}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-utag_portal}?sslmode=${POSTGRES_SSLMODE:-prefer}
       REDIS_URL: redis://redis:6379/0
       CELERY_BROKER_URL: amqp://${RABBITMQ_DEFAULT_USER:-utag}:${RABBITMQ_DEFAULT_PASS:-change-me}@rabbitmq:5672/${RABBITMQ_DEFAULT_VHOST:-utag}
       CELERY_RESULT_BACKEND: redis://redis:6379/1
@@ -243,6 +243,8 @@ services:
       MALWARE_SCAN_REQUIRED: ${MALWARE_SCAN_REQUIRED:-false}
       S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
       CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+      POSTGRES_HOST: ${POSTGRES_HOST:-postgres}
+      POSTGRES_SSLMODE: ${POSTGRES_SSLMODE:-prefer}
     command:
       - /bin/sh
       - -ec
@@ -251,7 +253,10 @@ services:
         test "$$SESSION_COOKIE_SECURE" = true;
         test "$$MALWARE_SCAN_REQUIRED" = true;
         test "$$S3_ENDPOINT_URL" != http://minio:9000;
-        test "$$CLAMAV_HOST" != clamav
+        test "$$CLAMAV_HOST" != clamav;
+        if test "$$POSTGRES_HOST" != postgres; then
+          test "$$POSTGRES_SSLMODE" = require -o "$$POSTGRES_SSLMODE" = verify-full;
+        fi
     restart: "no"
 
   proxy:
