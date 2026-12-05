@@ -2066,6 +2066,89 @@ test("keeps the executive roster table scrollable on a narrow screen", async ({
   await expect(scrollArea).toHaveCSS("overflow-x", "visible");
 });
 
+function attachmentPdf() {
+  const drawing = "0 0 0 rg\n20 20 160 160 re f\n";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>",
+    `<< /Length ${drawing.length} >>\nstream\n${drawing}endstream`,
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length;
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return offset;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 5\n0000000000 65535 f \n`;
+  for (const offset of offsets) {
+    pdf += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(pdf);
+}
+
+test("renders authenticated PDF attachments without framing them", async ({ page }) => {
+  const article = {
+    id: "article-pdfs",
+    slug: "attachment-preview",
+    title: "Article with two PDFs",
+    excerpt: "Supporting documents for review.",
+    content_html: "<p>Review the attached documents.</p>",
+    status: "published",
+    tags: [],
+    citations: [],
+    attachments: ["First", "Second"].map((name) => ({
+      media_asset_id: name,
+      filename: `${name} document.pdf`,
+      content_type: "application/pdf",
+      content_url: `/api/v1/media/${name}/content`,
+    })),
+    published_at: instant,
+  };
+  await page.routeWebSocket("**/api/v1/realtime", () => {});
+  await signInFixture(page);
+  await mockApi(page, (url) => url.pathname === "/api/v1/content/articles/article-pdfs"
+    ? { body: article }
+    : undefined);
+  await page.route("**/api/v1/media/*/content", (route) =>
+    route.fulfill({
+      body: attachmentPdf(),
+      contentType: "application/pdf",
+      headers: {
+        "content-security-policy": "frame-ancestors 'none'",
+        "x-frame-options": "DENY",
+      },
+    }),
+  );
+
+  await page.goto("/dashboard/news/article-pdfs");
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  const preview = page.getByRole("dialog", { name: "Publishing preview" });
+  const attachments = preview.getByRole("region", { name: "Supporting documents" });
+  const first = attachments.getByRole("article").filter({ hasText: "First document" });
+  const second = attachments.getByRole("article").filter({ hasText: "Second document" });
+  async function expectRendered(card: typeof first) {
+    await expect.poll(() => card.locator("canvas").evaluate((element: HTMLCanvasElement) =>
+      element.getContext("2d")?.getImageData(
+        Math.floor(element.width / 2),
+        Math.floor(element.height / 2),
+        1,
+        1,
+      ).data[3],
+    )).toBe(255);
+  }
+  await expectRendered(first);
+  await expectRendered(second);
+  await expect(attachments.locator("iframe")).toHaveCount(0);
+  await first.getByRole("button", { name: "Hide" }).click();
+  await expect(first.locator("canvas")).toHaveCount(0);
+  await expectRendered(second);
+  await first.getByRole("button", { name: "Show" }).click();
+  await expectRendered(first);
+});
+
 test("moderation previews the five publishing formats in a responsive queue", async ({
   page,
 }) => {

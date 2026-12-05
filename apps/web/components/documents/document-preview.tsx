@@ -184,7 +184,7 @@ function PdfViewer({ data, filename }: { data: Uint8Array; filename: string }) {
   );
 }
 
-function FileViewer({ file }: { file: DocumentPreviewFile }) {
+export function DocumentFileViewer({ file }: { file: DocumentPreviewFile }) {
   const kind = documentPreviewKind(file.contentType);
   const [pdfData, setPdfData] = useState<Uint8Array>();
   const [text, setText] = useState("");
@@ -531,7 +531,7 @@ export function DocumentPreview({
                 </div>
               </div>
               <div className="min-w-0 overflow-x-auto">
-                <FileViewer
+                <DocumentFileViewer
                   key={`${selectedFile.id}-${selectedFile.contentUrl}`}
                   file={selectedFile}
                 />

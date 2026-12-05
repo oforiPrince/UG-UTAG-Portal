@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useId, useState } from "react";
 
+import { DocumentFileViewer } from "@/components/documents/document-preview";
 import { documentPreviewKind, fileSize } from "@/lib/documents";
 
 export type PublicAttachment = {
@@ -38,15 +39,16 @@ function AttachmentViewer({ attachment }: { attachment: PublicAttachment }) {
 
   if (kind === "pdf" || kind === "text") {
     return (
-      <div className="relative bg-[#e8eef4]">
-        <iframe
-          src={
-            kind === "pdf"
-              ? `${attachment.content_url}#view=FitH`
-              : attachment.content_url
-          }
-          title={`Preview of ${label}`}
-          className="block h-[min(78vh,52rem)] w-full border-0 bg-white"
+      <div className="max-h-[min(78vh,52rem)] overflow-y-auto bg-[#e8eef4]">
+        <DocumentFileViewer
+          key={attachment.content_url}
+          file={{
+            id: attachment.media_asset_id,
+            filename: attachment.filename,
+            contentType: attachment.content_type,
+            byteSize: attachment.byte_size ?? 0,
+            contentUrl: attachment.content_url,
+          }}
         />
       </div>
     );
