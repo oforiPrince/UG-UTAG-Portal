@@ -111,6 +111,53 @@ async def test_event_agenda_includes_ongoing_events_and_sorts_upcoming(
         assert [item["slug"] for item in response.json()["items"]] == expected
 
 
+async def test_event_detail_reports_management_fields_without_credentials(
+    client: AsyncClient, session_factory
+) -> None:  # type: ignore[no-untyped-def]
+    await seed_role_account(session_factory, MEMBER_EMAIL, "member")
+    event_id = new_id()
+    slug = "online-planning-session"
+    async with session_factory() as session:
+        session.add(
+            Event(
+                id=event_id,
+                slug=slug,
+                title="Online planning session",
+                start_date=date.today() + timedelta(days=1),
+                publication_status="published",
+                published_at=datetime.now(UTC),
+                is_online=True,
+                expected_participants=0,
+                online_link_encrypted=b"stored-test-value",
+            )
+        )
+        await session.commit()
+
+    await login(client, "admin@example.edu.gh")
+    response = await client.get(f"/api/v1/events/{event_id}")
+    assert response.status_code == 200
+    detail = response.json()
+    assert detail["expected_participants"] == 0
+    assert detail["online_link_configured"] is True
+    assert detail["access_code_configured"] is False
+    assert {
+        "online_link", "access_code", "online_link_encrypted", "access_code_encrypted"
+    }.isdisjoint(detail)
+
+    await login(client, MEMBER_EMAIL)
+    response = await client.get(f"/api/v1/events/{event_id}")
+    assert response.status_code == 200
+    for field in ("expected_participants", "online_link_configured", "access_code_configured"):
+        assert response.json()[field] is None
+    assert (await client.get(f"/api/v1/events/{event_id}/access")).status_code == 403
+
+    response = await client.get(f"/api/v1/public/events/{slug}")
+    assert response.status_code == 200
+    assert {
+        "expected_participants", "online_link_configured", "access_code_configured"
+    }.isdisjoint(response.json())
+
+
 async def test_overview_scopes_privileged_blocks_to_permitted_roles(
     client: AsyncClient, session_factory
 ) -> None:  # type: ignore[no-untyped-def]

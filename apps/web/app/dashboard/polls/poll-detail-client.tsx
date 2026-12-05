@@ -39,9 +39,12 @@ import { api } from "@/lib/api";
 import { pollCsvExport } from "@/lib/dashboard-exports";
 import {
   accraInputToUtc,
+  audienceKey,
   formatPollDate,
+  pollAudienceLabels,
   pollCountdown,
   pollRules,
+  resolveAudienceLabels,
   togglePollChoice,
   utcToAccraInput,
   type Poll,
@@ -234,6 +237,38 @@ function PollBallot({ poll }: { poll: Poll }) {
 }
 
 type OrganizerAction = "remind" | "extend" | "close";
+
+function PollAudienceDetails({ poll }: { poll: Poll }) {
+  const everyone = poll.audiences.some((rule) => rule.type === "all_members");
+  const labels = useQuery({
+    queryKey: ["polls", "saved-audience-labels", poll.id, poll.audiences],
+    queryFn: () => resolveAudienceLabels(poll.audiences),
+    enabled: !everyone && poll.audiences.length > 0,
+    staleTime: 300_000,
+  });
+  return (
+    <DetailPanel title="Voting audience" icon={Users}>
+      {everyone ? (
+        <p className="px-4 py-3 text-sm">{pollAudienceLabels.all_members}</p>
+      ) : labels.isLoading ? (
+        <p className="px-4 py-3 text-sm text-muted">Loading selected audience…</p>
+      ) : poll.audiences.length ? (
+        <ul className="flex flex-wrap gap-2 px-4 py-3">
+          {poll.audiences.map((rule) => {
+            const key = audienceKey(rule);
+            return (
+              <li key={key} className="max-w-full rounded-lg bg-ink/5 px-3 py-1.5 text-sm wrap-anywhere">
+                {labels.data?.[key] ?? `${pollAudienceLabels[rule.type]} (name unavailable)`}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="px-4 py-3 text-sm text-muted">No audience selected.</p>
+      )}
+    </DetailPanel>
+  );
+}
 
 function OrganizerTools({ poll, now, namedBallots }: { poll: Poll; now: number; namedBallots: boolean }) {
   const router = useRouter();
@@ -638,6 +673,7 @@ export function PollDetailClient({ pollId }: { pollId: string }) {
                 : "Audience preview"}
             </p>
           </DetailPanel>
+          {data.can_manage && <PollAudienceDetails poll={data} />}
         </div>
         <div className="grid min-w-0 gap-5">
           {data.can_view_results ? (

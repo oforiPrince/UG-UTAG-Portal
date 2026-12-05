@@ -810,9 +810,11 @@ test.describe("dashboard frame and workflow links", () => {
     await expect(
       documentPreview.getByRole("heading", { name: documentFixture.title }),
     ).toBeVisible();
-    await documentPreview
-      .getByRole("button", { name: "Close preview" })
-      .click();
+    await documentPreview.getByRole("link", { name: "View details" }).click();
+    await expect(page.getByRole("region", { name: "Files and version" })
+      .getByText("No files are attached.", { exact: true })).toBeVisible();
+    await expect(documentPreview).toHaveCount(0);
+    await page.getByRole("link", { name: "Back to Documents", exact: true }).click();
     await expect(page).toHaveURL(`${base}${documentList}`);
 
     await page.goto("/dashboard/moderation");
@@ -2219,6 +2221,32 @@ test("shows descriptions and resources on event, document, media, and gallery de
   const images = page.getByRole("region", { name: "Gallery images" });
   await expect(images).toBeVisible();
   expect((await introduction.boundingBox())!.y).toBeLessThan((await images.boundingBox())!.y);
+});
+
+test("includes placement dimensions and visibility in the advertising record view", async ({ page }) => {
+  await signInFixture(page);
+  await mockApi(page, (url) => url.pathname === "/api/v1/adverts/slots"
+    ? { body: [{
+        id: "news-rail",
+        key: "news_sidebar",
+        name: "News listing rail",
+        location: "News sidebar",
+        size: "300 × 250",
+        width: 300,
+        height: 250,
+        description: "Sidebar slot for association notices.",
+        is_active: true,
+      }] }
+    : undefined);
+  await page.goto("/dashboard/adverts?tab=placements");
+  const row = page.getByRole("row", { name: /News listing rail/ });
+  await row.getByRole("button", { name: "View", exact: true }).click();
+  const details = page.getByRole("dialog", { name: "Placement details" });
+  await expect(details.locator("dl")).toContainText("Site location");
+  await expect(details.locator("dl")).toContainText("News sidebar");
+  await expect(details.locator("dl")).toContainText(/Width \(px\)300/);
+  await expect(details.locator("dl")).toContainText(/Height \(px\)250/);
+  await expect(details.getByText("Active", { exact: true })).toBeVisible();
 });
 
 function attachmentPdf() {
