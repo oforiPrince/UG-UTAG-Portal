@@ -28,7 +28,6 @@ describe("public site contact settings", () => {
       })
       .mockResolvedValueOnce({
         data: {
-          "association-pulse": true,
           "public-resources": true,
           "public-gallery": true,
         },
@@ -54,7 +53,6 @@ describe("public site contact settings", () => {
       })
       .mockResolvedValueOnce({
         data: {
-          "association-pulse": true,
           "public-resources": true,
           "public-gallery": true,
         },

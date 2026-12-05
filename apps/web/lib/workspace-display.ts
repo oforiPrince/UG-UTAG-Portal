@@ -1,8 +1,10 @@
-import { humanize } from "./utils";
+import { formatDirectoryName, humanize, sentenceCaseLabel } from "./utils";
 
 const HUMANIZED_KEYS = new Set([
+  "academic_rank",
   "action",
   "category",
+  "fulfilment",
   "kind",
   "key",
   "outcome",
@@ -14,6 +16,8 @@ const HUMANIZED_KEYS = new Set([
   "status",
   "unit_type",
 ]);
+
+const PERSON_NAME_KEYS = new Set(["actor_name", "contact_name", "full_name", "member_name"]);
 
 export function shouldHumanize(key: string) {
   return (
@@ -27,6 +31,12 @@ export function shouldHumanize(key: string) {
 
 export function displayChoice(value: unknown, key = "") {
   const text = String(value);
+  if (PERSON_NAME_KEYS.has(key) && typeof value === "string") {
+    return formatDirectoryName(value);
+  }
+  if (key === "position") {
+    return sentenceCaseLabel(text.replace(/^vice[ _]president$/i, "Vice-president"));
+  }
   if (
     (key === "permissions" || key.endsWith("_permissions")) &&
     text.includes(".")
@@ -42,10 +52,10 @@ export function displayChoice(value: unknown, key = "") {
     };
     return (
       permissionNames[capability] ??
-      `${humanize(capability)} ${humanize(resource)}`
+      sentenceCaseLabel(`${capability} ${resource}`.replace(/[._-]+/g, " "))
     );
   }
-  return shouldHumanize(key) ? humanize(text) : text;
+  return shouldHumanize(key) ? sentenceCaseLabel(text.replace(/[._]+/g, " ")) : text;
 }
 
 function formatBytes(bytes: number) {
@@ -78,9 +88,46 @@ function contentTypeLabel(contentType: string) {
   };
   if (known[contentType]) return known[contentType];
   if (contentType.startsWith("image/")) {
-    return `${humanize(contentType.slice("image/".length))} image`;
+    return `${sentenceCaseLabel(contentType.slice("image/".length))} image`;
   }
-  return humanize(contentType.replace("/", " "));
+  return sentenceCaseLabel(contentType.replace("/", " "));
+}
+
+export function displayTitleWithoutDuplicateSubtitle(
+  title: unknown,
+  subtitle: unknown,
+) {
+  if (typeof title !== "string") return title;
+  if (typeof subtitle !== "string") return title;
+  const trimmed = subtitle.trim();
+  if (!trimmed) return title;
+  const suffix = ` · ${trimmed}`;
+  if (title === trimmed) return title;
+  if (title.endsWith(suffix)) return title.slice(0, -suffix.length).trim();
+  return title;
+}
+
+export function compactDateLabel(
+  value: unknown,
+  style: "date" | "datetime" = "datetime",
+) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}(T|$)/.test(value)) {
+    return null;
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.valueOf())) return null;
+  const date = parsed.toLocaleDateString("en-GH", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    ...(value.includes("T") ? {} : { timeZone: "UTC" }),
+  });
+  if (style === "date" || !value.includes("T")) return date;
+  const time = parsed.toLocaleTimeString("en-GH", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return `${date} ${time}`;
 }
 
 export function display(value: unknown, key = ""): string {
@@ -98,7 +145,7 @@ export function display(value: unknown, key = ""): string {
     if (Object.keys(value).length === 0) return "Not provided";
     return Object.entries(value as Record<string, unknown>)
       .map(
-        ([itemKey, item]) => `${humanize(itemKey)}: ${display(item, itemKey)}`,
+        ([itemKey, item]) => `${sentenceCaseLabel(itemKey.replace(/[._]+/g, " "))}: ${display(item, itemKey)}`,
       )
       .join(" · ");
   }
@@ -113,6 +160,17 @@ export function display(value: unknown, key = ""): string {
         ...(value.includes("T") ? { timeStyle: "short" } : {}),
       });
     }
+  }
+  if (
+    (key.endsWith("_time") || key === "time") &&
+    typeof value === "string" &&
+    /^\d{1,2}:\d{2}(:\d{2})?$/.test(value)
+  ) {
+    const [hoursRaw, minutes] = value.split(":");
+    const hours = Number(hoursRaw);
+    const period = hours >= 12 ? "PM" : "AM";
+    const hour12 = hours % 12 || 12;
+    return `${hour12}:${minutes} ${period}`;
   }
   if (key === "byte_size" && typeof value === "number") {
     return formatBytes(value);

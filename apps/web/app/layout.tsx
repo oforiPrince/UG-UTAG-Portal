@@ -13,7 +13,7 @@ const inter = Inter({
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.PUBLIC_WEB_URL ?? "http://localhost:3000"),
   title: {
-    default: "UG UTAG — Scholarship, solidarity and service",
+    default: "UG UTAG — Scholarship, solidarity, and service",
     template: "%s — UG UTAG",
   },
   description:
@@ -31,6 +31,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  colorScheme: "light dark",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#ffffff" },
     { media: "(prefers-color-scheme: dark)", color: "#08111f" },

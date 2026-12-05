@@ -51,7 +51,7 @@ export function PublicFooter({
 
       <div className="mx-auto grid w-full min-w-0 max-w-[82rem] gap-10 px-4 py-14 sm:px-6 md:grid-cols-2 lg:grid-cols-[1.35fr_.65fr_.65fr_.85fr] lg:px-8">
         <div>
-          <Logo inverse />
+          <Logo surface="dark" />
           <p className="mt-6 max-w-md text-sm leading-7 text-white/66">
             {settings.membership_note}
           </p>
@@ -86,6 +86,12 @@ export function PublicFooter({
                 Gallery
               </Link>
             ) : null}
+            <a
+              href="https://ugresearch.ug.edu.gh/"
+              className="hover:text-white"
+            >
+              UG Research
+            </a>
             <Link href="/contact" className="hover:text-white">
               Contact us
             </Link>
