@@ -17,6 +17,7 @@ export type WorkspaceDetailField = {
   key: string;
   label: string;
   format?: DetailFieldFormat;
+  emptyLabel?: string;
   /** Compose multiple row keys into one display value (e.g. start/end when). */
   compose?: string[];
 };
@@ -178,7 +179,10 @@ export function visibleDetailEntries(
     .filter((field) => field.key !== titleKey)
     .map((field) => {
       const value = detailFieldValue(row, field);
-      return { field, value };
+      return {
+        field,
+        value: field.emptyLabel && isEmptyDetailValue(value) ? field.emptyLabel : value,
+      };
     })
     .filter(({ value }) => !hideEmpty || !isEmptyDetailValue(value));
 }
@@ -370,9 +374,9 @@ export const workspaceDetails: Record<string, WorkspaceDetailConfig> = {
     manageFields: [
       { key: "publication_status", label: "Publication", format: "status" },
       { key: "published_at", label: "Publish at", format: "datetime" },
-      { key: "online_link", label: "Online link" },
-      { key: "access_code", label: "Access code" },
-      { key: "expected_participants", label: "Expected" },
+      { key: "online_link_configured", label: "Protected link configured", format: "boolean" },
+      { key: "access_code_configured", label: "Protected code configured", format: "boolean" },
+      { key: "expected_participants", label: "Expected participants" },
     ],
   },
   documents: {
@@ -388,12 +392,12 @@ export const workspaceDetails: Record<string, WorkspaceDetailConfig> = {
       { key: "sender", label: "Sender" },
       { key: "receiver", label: "Receiver" },
       { key: "description_html", label: "Description", format: "richtext" },
-      { key: "files", label: "Current files" },
+      { key: "files", label: "Current files", emptyLabel: "No files are attached." },
       { key: "version", label: "Version" },
     ],
     manageFields: [
-      { key: "audiences", label: "Audiences" },
-      { key: "retention_class", label: "Retention" },
+      { key: "audiences", label: "Visible to", emptyLabel: "All members" },
+      { key: "retention_class", label: "Retention class" },
       { key: "legal_hold", label: "Legal hold", format: "boolean" },
       { key: "updated_at", label: "Updated", format: "datetime" },
     ],
@@ -482,9 +486,8 @@ export const workspaceDetails: Record<string, WorkspaceDetailConfig> = {
     fields: [
       { key: "key", label: "Key" },
       { key: "location", label: "Site location" },
-      { key: "size", label: "Size" },
-      { key: "width", label: "Width" },
-      { key: "height", label: "Height" },
+      { key: "width", label: "Width (px)" },
+      { key: "height", label: "Height (px)" },
       { key: "description", label: "Description" },
       { key: "is_active", label: "Active", format: "boolean" },
     ],
@@ -496,10 +499,10 @@ export const workspaceDetails: Record<string, WorkspaceDetailConfig> = {
     managePermission: "adverts.manage",
     fields: [
       { key: "placement_name", label: "Placement" },
-      { key: "price", label: "Price" },
+      { key: "price", label: "Price (GHS)" },
       { key: "duration_days", label: "Duration (days)" },
-      { key: "width", label: "Width" },
-      { key: "height", label: "Height" },
+      { key: "width", label: "Width (px)" },
+      { key: "height", label: "Height (px)" },
       { key: "description", label: "Description" },
       { key: "is_active", label: "Active", format: "boolean" },
     ],

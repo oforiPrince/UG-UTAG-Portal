@@ -24,6 +24,9 @@ describe("workspace detail field sets", () => {
     registration_url: "https://example.test/register",
     organizer: { name: "Events committee" },
     attachments: [{ filename: "programme.pdf" }],
+    expected_participants: 0,
+    online_link_configured: true,
+    access_code_configured: false,
     online_link: "https://example.test/private-meeting",
     access_code: "meeting-code",
     registered: false,
@@ -41,8 +44,9 @@ describe("workspace detail field sets", () => {
     expect(labels).not.toContain("Summary");
     expect(labels).not.toContain("Description");
     expect(labels).not.toContain("Publication");
-    expect(labels).not.toContain("Online link");
-    expect(labels).not.toContain("Access code");
+    expect(labels).not.toContain("Expected participants");
+    expect(labels).not.toContain("Protected link configured");
+    expect(labels).not.toContain("Protected code configured");
     expect(
       detailFieldValue(eventRow, workspaceDetails.events.fields[0]!),
     ).toContain("10:30 AM");
@@ -53,10 +57,16 @@ describe("workspace detail field sets", () => {
       "dashboard.view",
       "events.manage",
     ]);
-    expect(entries.some((entry) => entry.field.key === "slug")).toBe(false);
-    expect(
-      entries.some((entry) => entry.field.key === "publication_status"),
-    ).toBe(true);
+    const fields = Object.fromEntries(entries.map(({ field, value }) => [field.key, value]));
+    expect(fields).toMatchObject({
+      publication_status: "published",
+      expected_participants: 0,
+      online_link_configured: "Yes",
+      access_code_configured: "No",
+    });
+    expect(fields).not.toHaveProperty("slug");
+    expect(fields).not.toHaveProperty("online_link");
+    expect(fields).not.toHaveProperty("access_code");
   });
 
   it("returns only populated, permitted fields beyond the list", () => {

@@ -30,6 +30,7 @@ export type WorkspacePresentation = {
   detailEndpoint?: (id: string) => string;
   listPreviewKind?: "document";
   listViewReplacesActionLabel?: string;
+  viewIncludesListedFields?: boolean;
   detailHref?: (row: WorkspaceRow) => string;
   editHref?: (row: WorkspaceRow) => string;
   createHref?: string;
@@ -615,6 +616,8 @@ export const workspacePresentations: Record<string, WorkspacePresentation> = {
           "location_url",
           "is_online",
           "online_platform",
+          "online_link_configured",
+          "access_code_configured",
           "schedule",
         ],
       },
@@ -882,17 +885,19 @@ export const workspacePresentations: Record<string, WorkspacePresentation> = {
   "advert-slots": {
     listVariant: "table",
     listHref: "/dashboard/adverts?tab=placements",
+    viewIncludesListedFields: true,
     detailSections: [
       {
         id: "placement",
         title: "Placement",
-        fieldKeys: ["location", "size", "description", "is_active"],
+        fieldKeys: ["key", "location", "width", "height", "description", "is_active"],
       },
     ],
   },
   "advert-plans": {
     listVariant: "table",
     listHref: "/dashboard/adverts?tab=plans",
+    viewIncludesListedFields: true,
     detailSections: [
       {
         id: "plan",
@@ -912,6 +917,7 @@ export const workspacePresentations: Record<string, WorkspacePresentation> = {
   "advert-advertisers": {
     listVariant: "table",
     listHref: "/dashboard/adverts?tab=clients",
+    viewIncludesListedFields: true,
     detailSections: [
       {
         id: "contact",

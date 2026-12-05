@@ -18,7 +18,7 @@ from utag_api.dependencies import (
 from utag_api.errors import ApiError
 from utag_api.models import Event, EventAttachment, EventRegistration, MediaAsset, Notification
 from utag_api.schemas.common import MessageResponse, Page
-from utag_api.schemas.domain import EventCreate, EventView
+from utag_api.schemas.domain import EventCreate, EventDetailView, EventView
 from utag_api.security import decrypt_text, encrypt_text
 from utag_api.services.content import sanitize_html
 from utag_api.services.deletion import (
@@ -213,22 +213,28 @@ async def list_events(
     )
 
 
-@router.get("/{event_id}", response_model=EventView)
-async def get_event(event_id: UUID, db: DbSession, principal: CurrentPrincipal) -> EventView:
+@router.get("/{event_id}", response_model=EventDetailView)
+async def get_event(event_id: UUID, db: DbSession, principal: CurrentPrincipal) -> EventDetailView:
     item = await db.get(Event, event_id)
-    if item is None or (
-        item.publication_status != "published" and "events.manage" not in principal.permissions
-    ):
+    can_manage = "events.manage" in principal.permissions
+    if item is None or (item.publication_status != "published" and not can_manage):
         raise ApiError(404, "event_not_found", "Event not found")
     counts, registered = await event_counts(db, [item.id], principal.user.id)
     media_names = await event_media_names(db, [item])
     attachments = await event_attachment_map(db, [item.id])
-    return serialize_event(
+    view = serialize_event(
         item,
         counts.get(item.id, 0),
         item.id in registered,
         (media_names.get(item.featured_media_id) if item.featured_media_id else None),
         attachments.get(item.id, []),
+    )
+    show_access_status = can_manage and item.is_online
+    return EventDetailView(
+        **view.model_dump(),
+        expected_participants=item.expected_participants if can_manage else None,
+        online_link_configured=bool(item.online_link_encrypted) if show_access_status else None,
+        access_code_configured=bool(item.access_code_encrypted) if show_access_status else None,
     )
 
 

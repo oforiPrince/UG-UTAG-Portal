@@ -37,6 +37,7 @@ import {
   pollAudienceLabels,
   pollDraftFromView,
   pollRules,
+  resolveAudienceLabels,
   utcToAccraInput,
   type Poll,
   type PollAudience,
@@ -66,35 +67,6 @@ const newPoll: PollInput = {
   audiences: [{ type: "all_members" }],
   options: ["", ""],
 };
-
-async function resolveAudienceLabels(audiences: PollAudience[]) {
-  const labels: Record<string, string> = {};
-  const types = [...new Set(audiences.map((audience) => audience.type))].filter(
-    (type) => type !== "all_members",
-  );
-  await Promise.all(
-    types.map(async (type) => {
-      const wanted = new Set(
-        audiences.filter((audience) => audience.type === type).map(audienceKey),
-      );
-      let page = 1;
-      while (wanted.size) {
-        const result = await api<PollPage<PollAudienceOption>>(
-          `/api/v1/polls/audiences?${new URLSearchParams({ type, page: String(page), page_size: "100" })}`,
-        );
-        for (const item of result.items) {
-          const key = audienceKey(item);
-          if (!wanted.has(key)) continue;
-          labels[key] = item.label;
-          wanted.delete(key);
-        }
-        if (page >= result.pages) break;
-        page += 1;
-      }
-    }),
-  );
-  return labels;
-}
 
 function AudiencePicker({
   value,
@@ -360,7 +332,7 @@ function PollBuilderForm({
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [confirmPublish, setConfirmPublish] = useState(false);
   const savedAudienceLabels = useQuery({
-    queryKey: ["polls", "saved-audience-labels", pollId],
+    queryKey: ["polls", "saved-audience-labels", pollId, initial.audiences],
     queryFn: () => resolveAudienceLabels(initial.audiences),
     enabled:
       Boolean(pollId) &&

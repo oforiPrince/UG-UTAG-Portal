@@ -368,6 +368,12 @@ class EventView(ApiModel):
     attachments: list["MediaReference"] = Field(default_factory=list)
 
 
+class EventDetailView(EventView):
+    expected_participants: int | None = None
+    online_link_configured: bool | None = None
+    access_code_configured: bool | None = None
+
+
 class DocumentCreate(ApiModel):
     title: str = Field(min_length=3, max_length=300)
     category: str = Field(default="internal", max_length=50)

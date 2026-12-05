@@ -125,6 +125,9 @@ async function installPollMocks(page: Page, organizer = false, liveResults = fal
   return {
     requests,
     messages,
+    setAudience: (audiences: Poll["audiences"]) => {
+      poll = { ...poll, audiences };
+    },
     setPollPages: (pages: number) => {
       pollPages = pages;
     },
@@ -141,6 +144,7 @@ test("a member submits a confidential final ballot on mobile without fetching hi
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(`/dashboard/polls/${pollId}`);
+  await expect(page.getByRole("region", { name: "Voting audience" })).toHaveCount(0);
   await expect(page.getByText(INDUSTRIAL_ACTION_TEMPLATE.question, { exact: true })).toBeVisible();
   const yes = page.getByRole("radio", { name: INDUSTRIAL_ACTION_TEMPLATE.options[0] });
   await page.bringToFront();
@@ -165,6 +169,14 @@ test("a member submits a confidential final ballot on mobile without fetching hi
   });
   await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 6_000 });
   await page.screenshot({ path: testInfo.outputPath("member-ballot-mobile.png"), fullPage: true });
+});
+
+test("an organizer can verify the configured voting audience on the detail page", async ({ page }) => {
+  const fixture = await installPollMocks(page, true);
+  fixture.setAudience([{ type: "school", value: "ff751fe7-aef2-4730-978a-a4189dcac9d8" }]);
+  await page.goto(`/dashboard/polls/${pollId}`);
+  await expect(page.getByRole("region", { name: "Voting audience" })
+    .getByText("School of Social Sciences", { exact: true })).toBeVisible();
 });
 
 test("organizers receive live aggregate results and a printable report", async ({ page }, testInfo) => {

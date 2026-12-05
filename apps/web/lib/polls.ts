@@ -1,3 +1,5 @@
+import { api } from "./api";
+
 export type PollStatus = "draft" | "scheduled" | "open" | "closed";
 export type PollAudienceType =
   | "all_members"
@@ -91,6 +93,35 @@ export const INDUSTRIAL_ACTION_TEMPLATE = {
 
 export function audienceKey(audience: PollAudience) {
   return `${audience.type}:${audience.value ?? ""}`;
+}
+
+export async function resolveAudienceLabels(audiences: PollAudience[]) {
+  const labels: Record<string, string> = {};
+  const types = [...new Set(audiences.map((audience) => audience.type))].filter(
+    (type) => type !== "all_members",
+  );
+  await Promise.all(
+    types.map(async (type) => {
+      const wanted = new Set(
+        audiences.filter((audience) => audience.type === type).map(audienceKey),
+      );
+      let page = 1;
+      while (wanted.size) {
+        const result = await api<PollPage<PollAudienceOption>>(
+          `/api/v1/polls/audiences?${new URLSearchParams({ type, page: String(page), page_size: "100" })}`,
+        );
+        for (const item of result.items) {
+          const key = audienceKey(item);
+          if (!wanted.has(key)) continue;
+          labels[key] = item.label;
+          wanted.delete(key);
+        }
+        if (page >= result.pages) break;
+        page += 1;
+      }
+    }),
+  );
+  return labels;
 }
 
 /** Accra is GMT year-round. Explicit Z avoids interpreting device-local time. */

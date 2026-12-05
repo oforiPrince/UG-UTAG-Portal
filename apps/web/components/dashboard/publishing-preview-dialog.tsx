@@ -2,6 +2,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Bell, FileWarning, X } from "lucide-react";
+import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
 
 import { DashboardOverlay } from "@/components/dashboard/dashboard-overlay";
 import { DashboardLoadingPanel } from "@/components/dashboard/dashboard-status";
@@ -16,6 +18,7 @@ import { EventContent, type Event } from "@/components/public/event-content";
 import { GalleryContent } from "@/components/public/gallery-content";
 import { Button } from "@/components/ui/button";
 import { api, PortalApiError } from "@/lib/api";
+import { dashboardListReturnTo, withDashboardReturnTo } from "@/lib/dashboard-paths";
 import { memberDocumentPreview, type MemberDocument } from "@/lib/documents";
 import type { DashboardGallery } from "@/lib/galleries";
 import { humanize } from "@/lib/utils";
@@ -204,6 +207,21 @@ export function PublishingPreviewDialog({
   opener: HTMLElement | null;
   onClose: () => void;
 }) {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const documentList = "/dashboard/documents";
+  const documentPath = `${documentList}/${encodeURIComponent(target.id)}`;
+  const query = new URLSearchParams(searchParams?.toString());
+  query.delete("preview");
+  const returnTo = dashboardListReturnTo(
+    query.size ? `${pathname}?${query}` : pathname,
+    documentList,
+  );
+  const documentDetails =
+    target.kind === "document" && pathname !== documentPath
+      ? withDashboardReturnTo(documentPath, returnTo)
+      : undefined;
+
   return (
     <DashboardOverlay
       label="Publishing preview"
@@ -223,16 +241,23 @@ export function PublishingPreviewDialog({
                   : "Public website"}
             </p>
           </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            type="button"
-            aria-label="Close preview"
-            data-initial-focus
-            onClick={onClose}
-          >
-            <X aria-hidden="true" className="size-5" />
-          </Button>
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+            {documentDetails && (
+              <Button asChild variant="outline" size="sm">
+                <Link href={documentDetails} onClick={onClose}>View details</Link>
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="icon"
+              type="button"
+              aria-label="Close preview"
+              data-initial-focus
+              onClick={onClose}
+            >
+              <X aria-hidden="true" className="size-5" />
+            </Button>
+          </div>
         </div>
         <div className="min-h-0 flex-1 overflow-auto overscroll-contain">
           <PublishingPreview target={target} />

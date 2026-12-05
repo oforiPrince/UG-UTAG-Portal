@@ -77,7 +77,7 @@ import {
   displayChoice,
   displayTitleWithoutDuplicateSubtitle,
 } from "@/lib/workspace-display";
-import { additionalDetailEntries } from "@/lib/workspace-detail";
+import { additionalDetailEntries, visibleDetailEntries } from "@/lib/workspace-detail";
 import { rowActionsFor } from "@/lib/workspace-row-actions";
 import {
   documentAudiencesForCategory,
@@ -3130,6 +3130,9 @@ export function WorkspaceClient({
   }
   function detailFieldsFor(row: WorkspaceRow) {
     if (!config.detail) return [];
+    if (presentation?.viewIncludesListedFields) {
+      return visibleDetailEntries(row, config.detail, permissions);
+    }
     const listedKeys = new Set(visibleColumns.map(({ key }) => key));
 
     if (showsTable) {
