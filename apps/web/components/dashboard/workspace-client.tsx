@@ -605,7 +605,7 @@ export function WorkspaceSelect({
               }}
               onPointerDown={(event) => event.stopPropagation()}
             >
-              <label className="flex min-h-11 shrink-0 items-center gap-2 border-b border-line px-3">
+              <label className="dashboard-search-field flex min-h-11 shrink-0 items-center gap-2 border-b border-line px-3">
                 <Search className="size-4 shrink-0 text-muted" />
                 <span className="sr-only">Search {field.label}</span>
                 <input
@@ -892,7 +892,7 @@ function WorkspaceMultiSelect({
     >
       <legend className="sr-only">{field.label}</legend>
       {searchable ? (
-        <label className="sticky top-0 z-10 mb-1 flex min-h-10 items-center gap-2 rounded-lg bg-panel px-2">
+        <label className="dashboard-search-field sticky top-0 z-10 mb-1 flex min-h-10 items-center gap-2 rounded-lg bg-panel px-2">
           <Search className="size-4 shrink-0 text-muted" />
           <span className="sr-only">Search {field.label}</span>
           <input
@@ -3338,7 +3338,7 @@ export function WorkspaceClient({
           </div>
         )}
         <div role={showsTable ? "group" : undefined} aria-label={showsTable ? "Table controls" : undefined} className="dashboard-grid-toolbar flex min-w-0 flex-wrap items-center gap-2.5 border-b border-line px-4 py-3 sm:px-5">
-          <label className="dashboard-grid-search flex min-h-10 min-w-0 basis-full items-center gap-2.5 rounded-md border border-line bg-panel px-3 focus-within:border-coral md:max-w-sm md:flex-1 md:basis-56">
+          <label className="dashboard-grid-search dashboard-search-field flex min-h-10 min-w-0 basis-full items-center gap-2.5 rounded-md border border-line bg-panel px-3 md:max-w-sm md:flex-1 md:basis-56">
             <Search aria-hidden="true" className="size-4 shrink-0 text-muted" />
             <span className="sr-only">Search {collection}</span>
             <input

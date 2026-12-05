@@ -412,7 +412,12 @@ test.describe("dashboard frame and workflow links", () => {
     await browse.click();
     const library = page.getByRole("dialog", { name: "Media library" });
     await expect(library).toHaveCSS("border-radius", "0px");
-    await expect(library.getByRole("searchbox", { name: "Search media" })).toBeVisible();
+    const mediaSearch = library.getByRole("searchbox", { name: "Search media" });
+    await expect(mediaSearch).toBeVisible();
+    const idleShadow = await mediaSearch.evaluate((element) => getComputedStyle(element).boxShadow);
+    await mediaSearch.focus();
+    await expect(mediaSearch).toHaveCSS("outline-style", "none");
+    await expect(mediaSearch).toHaveCSS("box-shadow", idleShadow);
     await page.keyboard.press("Escape");
     await expect(library).toHaveCount(0);
     await expect(browse).toBeFocused();
@@ -913,6 +918,7 @@ test("keeps keyboard focus in mobile navigation and page search", async ({
   const searchDialog = page.getByRole("dialog", { name: "Page search" });
   const input = searchDialog.getByRole("textbox", { name: "Search pages" });
   await expect(input).toBeFocused();
+  await expect(input).toHaveCSS("outline-style", "none");
   await input.fill("not a dashboard page");
   await expect(searchDialog.getByRole("status")).toHaveText(
     "No pages match your search.",
@@ -923,8 +929,37 @@ test("keeps keyboard focus in mobile navigation and page search", async ({
   ).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(input).toBeFocused();
+  await expect(input).toHaveCSS("outline-style", "none");
   await page.keyboard.press("Escape");
   await expect(searchTrigger).toBeFocused();
+});
+
+test("keeps search bars free of colored focus borders on mobile and desktop", async ({ page }) => {
+  await signInFixture(page);
+  await mockApi(page);
+
+  for (const [path, name] of [
+    ["/dashboard/members", "Search members"],
+    ["/dashboard/polls", "Search polls"],
+    ["/dashboard/chat", "Find a conversation"],
+  ]) {
+    await page.goto(path);
+    const input = page.getByRole("textbox", { name, exact: true });
+    const search = input.locator("..");
+    for (const width of [390, 1470]) {
+      await page.setViewportSize({ width, height: 844 });
+      await input.blur();
+      const idle = await search.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { border: style.borderColor, shadow: style.boxShadow };
+      });
+      await input.focus();
+      await expect(input).toBeFocused();
+      await expect(input).toHaveCSS("outline-style", "none");
+      await expect(search).toHaveCSS("border-color", idle.border);
+      await expect(search).toHaveCSS("box-shadow", idle.shadow);
+    }
+  }
 });
 
 test("opens the Activity log from Settings for users with only audit access", async ({

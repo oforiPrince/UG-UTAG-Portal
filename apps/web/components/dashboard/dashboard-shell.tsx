@@ -426,7 +426,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           onClose={closeOverlay}
           className="workspace-folio fixed inset-x-0 top-[12dvh] mx-auto mt-0 max-h-[80dvh] w-[calc(100%-2rem)] max-w-xl overflow-auto p-0 text-ink backdrop:bg-black/25"
         >
-          <div className="flex items-center gap-3 border-b border-line px-5 focus-within:border-ink/35">
+          <div className="dashboard-search-field flex items-center gap-3 border-b border-line px-5">
             <Search className="size-5 shrink-0 text-muted" />
             <input
               data-initial-focus

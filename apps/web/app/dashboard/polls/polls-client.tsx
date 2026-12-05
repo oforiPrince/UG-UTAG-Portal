@@ -192,7 +192,7 @@ export function PollsClient() {
             );
           })}
         </div>
-        <label className="flex min-h-11 min-w-0 items-center gap-2 rounded-lg border border-line bg-panel px-3 xl:w-70">
+        <label className="dashboard-search-field flex min-h-11 min-w-0 items-center gap-2 rounded-lg border border-line bg-panel px-3 xl:w-70">
           <Search className="size-4 text-muted" />
           <input
             value={search}

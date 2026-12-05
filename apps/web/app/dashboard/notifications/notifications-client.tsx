@@ -246,7 +246,7 @@ function SendDirectAlertDialog({ close }: { close: () => void }) {
                   {allVisibleSelected ? "Deselect visible" : "Select visible"}
                 </button>
               </div>
-              <label className="mt-3 flex min-h-11 items-center gap-3 rounded-xl border border-line bg-panel px-3">
+              <label className="dashboard-search-field mt-3 flex min-h-11 items-center gap-3 rounded-xl border border-line bg-panel px-3">
                 <Search className="size-4 text-muted" />
                 <input
                   value={search}

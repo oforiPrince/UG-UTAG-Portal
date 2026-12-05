@@ -172,7 +172,7 @@ function AudiencePicker({
             </label>
             <label className="grid gap-2 text-xs font-bold">
               Search
-              <span className="flex min-h-12 items-center gap-3 rounded-xl border border-line bg-panel/65 px-4">
+              <span className="dashboard-search-field flex min-h-12 items-center gap-3 rounded-xl border border-line bg-panel/65 px-4">
                 <Search className="size-4 text-muted" />
                 <input
                   aria-label="Search audience"

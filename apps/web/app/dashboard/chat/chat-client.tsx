@@ -256,7 +256,7 @@ function NewConversationDialog({
               />
             </label>
           ) : null}
-          <label className="flex min-h-11 items-center gap-3 rounded-xl border border-line bg-panel px-3">
+          <label className="dashboard-search-field flex min-h-11 items-center gap-3 rounded-xl border border-line bg-panel px-3">
             <Search className="size-4 text-muted" />
             <span className="sr-only">Search members</span>
             <input
@@ -620,7 +620,7 @@ function GroupPanel({
             </section>
             <section className="mt-8 border-t border-line pt-7">
               <h4 className="text-sm font-black">Add members</h4>
-              <label className="mt-3 flex min-h-11 items-center gap-3 rounded-xl border border-line bg-panel px-3">
+              <label className="dashboard-search-field mt-3 flex min-h-11 items-center gap-3 rounded-xl border border-line bg-panel px-3">
                 <Search className="size-4 text-muted" />
                 <input
                   value={directoryQuery}
@@ -1181,7 +1181,7 @@ export function ChatClient({ initialInvite = "" }: { initialInvite?: string }) {
           className={`${activeExists ? "hidden lg:flex" : "flex"} min-h-0 min-w-0 flex-col border-line bg-panel/45 lg:border-r`}
         >
           <div className="flex items-center gap-2 border-b border-line p-3">
-            <label className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-paper px-3">
+            <label className="dashboard-search-field flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-paper px-3">
               <Search className="size-4 text-muted" />
               <span className="sr-only">Find a conversation</span>
               <input
@@ -1317,7 +1317,7 @@ export function ChatClient({ initialInvite = "" }: { initialInvite?: string }) {
                     {selected.is_muted ? " · Muted" : ""}
                   </small>
                 </div>
-                <label className="hidden min-h-9 w-52 items-center gap-2 rounded-xl bg-ink/5 px-3 md:flex">
+                <label className="dashboard-search-field hidden min-h-9 w-52 items-center gap-2 rounded-xl bg-ink/5 px-3 md:flex">
                   <Search className="size-3.5 text-muted" />
                   <span className="sr-only">Search loaded messages</span>
                   <input
@@ -1383,7 +1383,7 @@ export function ChatClient({ initialInvite = "" }: { initialInvite?: string }) {
               </div>
               <div className="scrollbar-subtle min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
                 <div className="mx-auto grid max-w-3xl gap-3">
-                  <label className="flex min-h-10 items-center gap-2 rounded-xl bg-ink/5 px-3 md:hidden">
+                  <label className="dashboard-search-field flex min-h-10 items-center gap-2 rounded-xl bg-ink/5 px-3 md:hidden">
                     <Search className="size-3.5 text-muted" />
                     <span className="sr-only">Search loaded messages</span>
                     <input
