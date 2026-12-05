@@ -1016,6 +1016,25 @@ const documentPrepare = (payload: WorkspaceRow) => {
   };
 };
 
+function latestDocumentFileUrl({ id, files }: WorkspaceRow) {
+  const file: unknown = Array.isArray(files) ? files[0] : undefined;
+  if (
+    typeof id !== "string" ||
+    !file ||
+    typeof file !== "object" ||
+    !("content_url" in file) ||
+    typeof file.content_url !== "string"
+  ) {
+    return "";
+  }
+
+  const prefix = `/api/v1/documents/${encodeURIComponent(id)}/files/`;
+  const url = file.content_url;
+  return url.startsWith(prefix) && /^[\w-]+\/content$/.test(url.slice(prefix.length))
+    ? url
+    : "";
+}
+
 export const workspaces: Record<string, WorkspaceConfig> = {
   members: {
     title: "All members",
@@ -1740,11 +1759,11 @@ export const workspaces: Record<string, WorkspaceConfig> = {
       {
         label: "Open latest file",
         permission: "documents.view",
-        endpoint: (row) => `/api/v1/media/${row.latest_media_asset_id}/content`,
+        endpoint: latestDocumentFileUrl,
         successMessage: "Document opened",
         open: true,
         openMode: "tab",
-        when: (row) => Boolean(row.latest_media_asset_id),
+        when: (row) => Boolean(latestDocumentFileUrl(row)),
       },
     ],
   },
