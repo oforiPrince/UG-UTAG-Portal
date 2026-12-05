@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { beforeAll, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import {
   PublicGalleryViewer,
@@ -38,6 +38,8 @@ const images: PublicGalleryImage[] = [
     original_filename: "group-photo.jpg",
   },
 ];
+
+afterEach(cleanup);
 
 beforeAll(() => {
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
@@ -81,5 +83,64 @@ describe("PublicGalleryViewer", () => {
 
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("mounts one photo page at a time and can jump to the last photo", () => {
+    const album = Array.from({ length: 181 }, (_, index) => ({
+      ...images[0],
+      id: `photo-${index + 1}`,
+      alt_text: `Forum picture ${index + 1}`,
+    }));
+    render(<PublicGalleryViewer galleryTitle="Member forum" images={album} />);
+
+    const toolbar = within(
+      screen.getByRole("navigation", { name: "Photo pages" }),
+    );
+    expect(screen.getAllByRole("button", { name: /Open image/ })).toHaveLength(
+      18,
+    );
+    expect(screen.getByRole("status").textContent).toBe("1–18 of 181 photos");
+    expect(
+      screen
+        .getByRole("img", { name: "Forum picture 1" })
+        .getAttribute("fetchpriority"),
+    ).toBe("high");
+    expect(
+      screen.queryByRole("button", { name: "Open image 19 of 181" }),
+    ).toBeNull();
+
+    fireEvent.click(toolbar.getByRole("button", { name: "Next photo page" }));
+    expect(screen.getByRole("status").textContent).toBe("19–36 of 181 photos");
+    expect(
+      screen.queryByRole("button", { name: "Open image 1 of 181" }),
+    ).toBeNull();
+
+    fireEvent.change(toolbar.getByRole("combobox", { name: "Photo page" }), {
+      target: { value: "10" },
+    });
+    expect(screen.getByRole("status").textContent).toBe("181 of 181 photos");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open image 181 of 181" }),
+    );
+    const dialog = screen.getByRole("dialog");
+    fireEvent.keyDown(dialog, { key: "Home" });
+    expect(within(dialog).getByText("Image 1 of 181")).toBeTruthy();
+  });
+
+  it("keeps a failed viewing request recoverable without leaving the gallery", () => {
+    render(<PublicGalleryViewer galleryTitle="Member forum" images={images} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open image 1 of 3" }));
+    const viewer = within(screen.getByRole("dialog"));
+    fireEvent.error(viewer.getByRole("img", { name: "Opening address" }));
+    expect(viewer.getByText("Photo unavailable")).toBeTruthy();
+
+    fireEvent.click(viewer.getByRole("button", { name: "Retry photo" }));
+    const photo = viewer.getByRole("img", { name: "Opening address" });
+    expect(photo.getAttribute("src")).toBe(
+      "/api/v1/public/media/image-1?v=w1600&retry=1",
+    );
+    fireEvent.load(photo);
+    expect(viewer.queryByText("Photo unavailable")).toBeNull();
+    expect(viewer.getByText("Image 1 of 3")).toBeTruthy();
   });
 });

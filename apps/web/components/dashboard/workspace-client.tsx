@@ -65,6 +65,7 @@ import {
 import { RichTextEditor } from "@/components/dashboard/rich-text-editor";
 import { WorkspaceMediaField } from "@/components/dashboard/workspace-media-field";
 import { GoogleDriveGalleryImport } from "@/components/dashboard/google-drive-gallery-import";
+import { GalleryPhoto } from "@/components/public/gallery-photo";
 import { API_URL, api } from "@/lib/api";
 import { navigationItemForPath, navigation } from "@/lib/navigation";
 import {
@@ -1397,9 +1398,11 @@ function ListEmptyGlyph({ variant }: { variant?: string }) {
 function RecordCardMedia({
   row,
   aspect = "landscape",
+  galleryCover,
 }: {
   row: WorkspaceRow;
   aspect?: "square" | "landscape";
+  galleryCover?: boolean;
 }) {
   const image = recordImages(row)[0];
   const aspectClass = aspect === "square" ? "aspect-square" : "aspect-[16/10]";
@@ -1411,6 +1414,19 @@ function RecordCardMedia({
       <div aria-hidden="true" className={`grid ${aspectClass} place-items-center bg-panel text-muted`}>
         <Icon className="size-8" />
       </div>
+    );
+  }
+  if (galleryCover) {
+    const url = `/api/v1/media/${encodeURIComponent(image.id)}/content`;
+    return (
+      <GalleryPhoto
+        key={url}
+        alt=""
+        className={cn(aspectClass, "w-full")}
+        sizes="(min-width: 1280px) 30vw, (min-width: 640px) 48vw, 100vw"
+        src={`${url}?v=w480`}
+        srcSet={`${url}?v=w480 480w, ${url}?v=w960 960w`}
+      />
     );
   }
   return (
@@ -3926,6 +3942,7 @@ export function WorkspaceClient({
                   >
                     <RecordCardMedia
                       row={row}
+                      galleryCover={config.key === "galleries"}
                       aspect={
                         albumCard
                           ? "landscape"

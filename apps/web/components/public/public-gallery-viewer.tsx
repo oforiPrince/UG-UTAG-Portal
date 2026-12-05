@@ -1,9 +1,18 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, Download, Expand, X } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Expand,
+  X,
+} from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
+import { GalleryPhoto } from "@/components/public/gallery-photo";
 import { publicMediaUrl, type PublicMediaVariant } from "@/lib/public-media";
+import { cn } from "@/lib/utils";
 
 export type PublicGalleryImage = {
   id: string;
@@ -15,12 +24,16 @@ export type PublicGalleryImage = {
   allow_download: boolean;
   download_url: string | null;
   original_filename: string | null;
+  publishing_visible?: boolean;
 };
 
 type PublicGalleryViewerProps = {
   galleryTitle: string;
   images: PublicGalleryImage[];
+  appearance?: "public" | "dashboard";
 };
+
+const photosPerPage = 18;
 
 function imageSource(
   image: PublicGalleryImage,
@@ -77,17 +90,6 @@ function GalleryLightbox({
       if (dialog.open) dialog.close();
     };
   }, []);
-
-  useEffect(() => {
-    const preload = [
-      images[(activeIndex - 1 + total) % total],
-      images[(activeIndex + 1) % total],
-    ];
-    preload.forEach((image) => {
-      const nextImage = new window.Image();
-      nextImage.src = imageSource(image, "w1600");
-    });
-  }, [activeIndex, images, total]);
 
   return (
     <dialog
@@ -161,7 +163,7 @@ function GalleryLightbox({
           </button>
         </header>
 
-        <main
+        <div
           className="absolute inset-0 flex min-h-0 items-center justify-center overflow-hidden px-3 py-20 sm:px-20 sm:py-24 lg:px-24"
           onClick={(event) => {
             if (event.target === event.currentTarget)
@@ -185,13 +187,11 @@ function GalleryLightbox({
             touchStartRef.current = { x: touch.clientX, y: touch.clientY };
           }}
         >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
+          <GalleryPhoto
             key={current.id}
             alt={imageAlt(current, galleryTitle)}
-            className="max-h-full max-w-full select-none object-contain shadow-[0_24px_80px_rgb(0_0_0_/_48%)] motion-safe:animate-[gallery-image-in_220ms_ease-out]"
-            decoding="async"
-            draggable={false}
+            fit="contain"
+            priority
             src={imageSource(current, "w1600")}
           />
 
@@ -215,7 +215,7 @@ function GalleryLightbox({
               </button>
             </>
           ) : null}
-        </main>
+        </div>
 
         <footer className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-[#06111f]/96 via-[#06111f]/86 to-transparent px-3 pt-8 pb-3 sm:px-5 sm:pt-10 sm:pb-4">
           <div className="mx-auto flex max-w-6xl items-center gap-3">
@@ -273,6 +273,8 @@ function GalleryLightbox({
                           alt=""
                           aria-hidden="true"
                           className="h-full w-full object-cover"
+                          loading="lazy"
+                          decoding="async"
                           src={imageSource(image, "w480")}
                         />
                       </button>
@@ -299,12 +301,190 @@ function GalleryLightbox({
   );
 }
 
+function GalleryTile({
+  image,
+  index,
+  total,
+  galleryTitle,
+  dashboard,
+  featured,
+  onOpen,
+}: {
+  image: PublicGalleryImage;
+  index: number;
+  total: number;
+  galleryTitle: string;
+  dashboard: boolean;
+  featured: boolean;
+  onOpen: (index: number, opener: HTMLButtonElement) => void;
+}) {
+  const lead = featured && index === 0;
+  const canDownload = image.allow_download && image.download_url;
+  const thumbnail = imageSource(image, "w480");
+  const medium = imageSource(image, "w960");
+  return (
+    <figure
+      className={cn("min-w-0", lead && "col-span-2 @min-[44rem]:col-span-1")}
+    >
+      <div
+        className={cn(
+          "relative isolate overflow-hidden bg-panel ring-1 ring-inset ring-line",
+          dashboard ? "aspect-[4/3] rounded-lg" : "aspect-[4/3] rounded-xl",
+          featured &&
+            "aspect-square @min-[44rem]:aspect-auto @min-[44rem]:h-[clamp(15rem,27vw,25rem)]",
+          lead &&
+            "aspect-[5/4] @min-[32rem]:aspect-[16/9] @min-[44rem]:aspect-auto",
+        )}
+      >
+        <button
+          aria-label={`Open image ${index + 1} of ${total}`}
+          className="group absolute inset-0 block size-full cursor-zoom-in overflow-hidden rounded-[inherit] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-gold"
+          onClick={(event) => onOpen(index, event.currentTarget)}
+          type="button"
+        >
+          <GalleryPhoto
+            alt={imageAlt(image, galleryTitle)}
+            className="size-full motion-safe:transition-transform motion-safe:duration-500 motion-safe:group-hover:scale-[1.035]"
+            priority={index === 0}
+            sizes={
+              lead
+                ? "(min-width: 1320px) 520px, (min-width: 768px) 46vw, 100vw"
+                : dashboard
+                  ? "(min-width: 1024px) 24vw, 50vw"
+                  : "(min-width: 1320px) 405px, (min-width: 780px) 32vw, 50vw"
+            }
+            src={lead ? medium : thumbnail}
+            srcSet={
+              lead
+                ? `${thumbnail} 480w, ${medium} 960w, ${imageSource(image, "w1600")} 1600w`
+                : `${thumbnail} 480w, ${medium} 960w`
+            }
+          />
+          <span
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute flex items-center gap-2 rounded-full bg-[#08182b]/80 text-white backdrop-blur-sm",
+              lead
+                ? "bottom-3 left-3 px-3 py-2 text-xs font-semibold sm:bottom-4 sm:left-4"
+                : "top-2 right-2 p-2 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
+            )}
+          >
+            <Expand className="size-4" />
+            {lead && "View photo"}
+          </span>
+        </button>
+        {canDownload && !dashboard && (
+          <a
+            aria-label={`Download photo ${index + 1}`}
+            className="absolute right-2 bottom-2 grid size-11 place-items-center rounded-full bg-[#08182b]/80 text-white transition hover:bg-[#08182b] focus-visible:outline-gold sm:right-3 sm:bottom-3"
+            download={image.original_filename ?? undefined}
+            href={image.download_url ?? undefined}
+          >
+            <Download aria-hidden="true" className="size-4" />
+          </a>
+        )}
+      </div>
+
+      {(dashboard || image.caption || image.credit) && (
+        <figcaption
+          className={cn(
+            "min-w-0 pt-2 text-xs leading-5 text-muted [overflow-wrap:anywhere]",
+            dashboard && "px-0.5",
+          )}
+        >
+          {dashboard && (
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+              <span className="font-semibold text-ink">
+                Photo {String(index + 1).padStart(2, "0")}
+              </span>
+              <span className="text-[.6875rem] leading-4">
+                {image.allow_download ? "Download on" : "View only"}
+              </span>
+            </div>
+          )}
+          {dashboard && image.publishing_visible === false && (
+            <p className="font-semibold text-coral">
+              Hidden from public gallery
+            </p>
+          )}
+          {image.caption && <p>{image.caption}</p>}
+          {image.credit && (
+            <p className="text-[.6875rem]">Credit: {image.credit}</p>
+          )}
+        </figcaption>
+      )}
+    </figure>
+  );
+}
+
+function PhotoPageArrows({
+  page,
+  pages,
+  onChange,
+}: {
+  page: number;
+  pages: number;
+  onChange: (page: number) => void;
+}) {
+  const buttonClass =
+    "grid size-11 shrink-0 place-items-center rounded-lg border border-line bg-paper text-ink transition hover:border-coral/40 hover:bg-panel focus-visible:outline-2 focus-visible:outline-coral disabled:opacity-35 disabled:hover:border-line disabled:hover:bg-paper";
+
+  return (
+    <>
+      <button
+        aria-label="Previous photo page"
+        className={buttonClass}
+        disabled={page === 0}
+        onClick={() => onChange(page - 1)}
+        type="button"
+      >
+        <ChevronLeft aria-hidden="true" className="size-4" />
+      </button>
+      <button
+        aria-label="Next photo page"
+        className={buttonClass}
+        disabled={page + 1 === pages}
+        onClick={() => onChange(page + 1)}
+        type="button"
+      >
+        <ChevronRight aria-hidden="true" className="size-4" />
+      </button>
+    </>
+  );
+}
+
 export function PublicGalleryViewer({
   galleryTitle,
   images,
+  appearance = "public",
 }: PublicGalleryViewerProps) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [requestedPage, setRequestedPage] = useState(0);
   const openerRef = useRef<HTMLButtonElement | null>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const dashboard = appearance === "dashboard";
+  const pages = Math.ceil(images.length / photosPerPage);
+  const page = Math.min(requestedPage, Math.max(pages - 1, 0));
+  const start = page * photosPerPage;
+  const visible = images.slice(start, start + photosPerPage);
+  const end = start + visible.length;
+  const openingSpread = !dashboard && page === 0 && visible.length >= 3;
+  const featureCount = openingSpread ? 3 : 0;
+  const range =
+    pages > 1
+      ? `${visible.length === 1 ? end : `${start + 1}–${end}`} of ${images.length} photos`
+      : `${images.length} ${images.length === 1 ? "photo" : "photos"}`;
+
+  function changePage(next: number) {
+    setRequestedPage(next);
+    window.requestAnimationFrame(() => {
+      toolbarRef.current?.focus({ preventScroll: true });
+      toolbarRef.current?.scrollIntoView?.({
+        block: "start",
+        behavior: "instant",
+      });
+    });
+  }
 
   function openViewer(index: number, opener: HTMLButtonElement) {
     openerRef.current = opener;
@@ -316,72 +496,118 @@ export function PublicGalleryViewer({
     window.requestAnimationFrame(() => openerRef.current?.focus());
   }
 
-  return (
-    <>
-      <div className="columns-1 gap-5 sm:columns-2 lg:columns-3">
-        {images.map((image, index) => (
-          <figure
-            key={image.id}
-            className="mb-5 break-inside-avoid overflow-hidden rounded-md border border-line bg-white shadow-sm"
-          >
-            <button
-              aria-label={`Open image ${index + 1} of ${images.length}`}
-              className="group relative block w-full cursor-zoom-in overflow-hidden bg-[#edf2f7] text-left focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
-              onClick={(event) => openViewer(index, event.currentTarget)}
-              type="button"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                alt={imageAlt(image, galleryTitle)}
-                className="h-auto w-full transition duration-300 motion-safe:group-hover:scale-[1.018]"
-                decoding="async"
-                loading="lazy"
-                sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
-                src={imageSource(image, "w960")}
-                srcSet={`${imageSource(image, "w480")} 480w, ${imageSource(image, "w960")} 960w, ${imageSource(image, "w1600")} 1600w`}
-              />
-              <span className="pointer-events-none absolute right-3 bottom-3 inline-flex items-center gap-2 rounded-full border border-white/30 bg-[#07182c]/76 px-3 py-2 text-[.68rem] font-extrabold tracking-[.08em] text-white uppercase opacity-0 shadow-lg backdrop-blur-md transition group-hover:opacity-100 group-focus-visible:opacity-100">
-                <Expand aria-hidden="true" className="size-3.5" /> View
-              </span>
-            </button>
+  function renderTile(image: PublicGalleryImage, localIndex: number) {
+    return (
+      <GalleryTile
+        key={image.id}
+        image={image}
+        index={start + localIndex}
+        total={images.length}
+        galleryTitle={galleryTitle}
+        dashboard={dashboard}
+        featured={localIndex < featureCount}
+        onOpen={openViewer}
+      />
+    );
+  }
 
-            {image.caption || image.credit || image.allow_download ? (
-              <figcaption className="grid gap-3 border-t border-line px-4 py-3 text-xs leading-5 text-muted">
-                {image.caption || image.credit ? (
-                  <div>
-                    {image.caption}
-                    {image.credit ? (
-                      <span className="block font-semibold">
-                        Credit: {image.credit}
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
-                {image.allow_download && image.download_url ? (
-                  <a
-                    className="inline-flex min-h-9 w-fit items-center gap-2 font-bold text-sky transition hover:text-coral"
-                    download={image.original_filename ?? undefined}
-                    href={image.download_url}
-                  >
-                    <Download aria-hidden="true" className="size-3.5" />
-                    Download
-                  </a>
-                ) : null}
-              </figcaption>
-            ) : null}
-          </figure>
-        ))}
+  return (
+    <div className={cn("@container min-w-0", dashboard && "p-3 sm:p-5")}>
+      <div
+        ref={toolbarRef}
+        tabIndex={-1}
+        className="mb-4 flex scroll-mt-28 flex-wrap items-center justify-between gap-3 outline-none"
+      >
+        <div className="min-w-0">
+          {!dashboard && (
+            <h2 className="text-xl font-semibold tracking-tight text-ink sm:text-2xl">
+              Photos
+            </h2>
+          )}
+          <p
+            role="status"
+            className={cn(
+              "text-sm text-muted tabular-nums",
+              !dashboard && "mt-0.5",
+            )}
+          >
+            {range}
+          </p>
+        </div>
+        {pages > 1 && (
+          <nav
+            aria-label="Photo pages"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            <span className="relative">
+              <select
+                aria-label="Photo page"
+                value={page}
+                onChange={(event) => {
+                  setRequestedPage(Number(event.target.value));
+                }}
+                className="h-11 appearance-none rounded-lg border border-line bg-paper py-1 pr-8 pl-3 text-sm font-semibold text-ink focus-visible:outline-2 focus-visible:outline-coral"
+              >
+                {Array.from({ length: pages }, (_, index) => (
+                  <option key={index} value={index}>
+                    Page {index + 1} of {pages}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                aria-hidden="true"
+                className="pointer-events-none absolute top-3.5 right-2.5 size-4 text-muted"
+              />
+            </span>
+            <span className="hidden @min-[24rem]:contents">
+              <PhotoPageArrows page={page} pages={pages} onChange={changePage} />
+            </span>
+          </nav>
+        )}
       </div>
 
-      {activeIndex !== null ? (
+      {openingSpread && (
+        <div className="mb-5 grid grid-cols-2 items-start gap-2.5 @min-[44rem]:grid-cols-[1.45fr_1fr_1fr] @min-[44rem]:gap-4">
+          {visible.slice(0, featureCount).map(renderTile)}
+        </div>
+      )}
+
+      {visible.length > featureCount && (
+        <div
+          className={cn(
+            "grid grid-cols-2 items-start gap-x-2.5 gap-y-4 @min-[34rem]:grid-cols-3 @min-[34rem]:gap-x-4",
+            dashboard ? "@min-[51rem]:grid-cols-4" : "@min-[61rem]:grid-cols-4",
+          )}
+        >
+          {visible
+            .slice(featureCount)
+            .map((image, index) => renderTile(image, index + featureCount))}
+        </div>
+      )}
+
+      {pages > 1 && (
+        <nav
+          aria-label="Photo pages at end of grid"
+          className="mt-5 flex items-center justify-between gap-3 border-t border-line pt-4"
+        >
+          <span className="text-sm text-muted tabular-nums">
+            Page {page + 1} of {pages}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <PhotoPageArrows page={page} pages={pages} onChange={changePage} />
+          </div>
+        </nav>
+      )}
+
+      {activeIndex !== null && images.length > 0 && (
         <GalleryLightbox
-          activeIndex={activeIndex}
+          activeIndex={Math.min(activeIndex, images.length - 1)}
           galleryTitle={galleryTitle}
           images={images}
           onChange={setActiveIndex}
           onDismiss={dismissViewer}
         />
-      ) : null}
-    </>
+      )}
+    </div>
   );
 }

@@ -135,11 +135,11 @@ describe("publishing preview", () => {
     renderDialog("gallery", "gallery-1");
 
     const photo = await screen.findByRole("img", { name: "Group photo" });
-    expect(photo.getAttribute("src")).toBe(`${original}?v=w960`);
+    expect(photo.getAttribute("src")).toBe(`${original}?v=w480`);
     expect(photo.getAttribute("srcset")).toBe(
-      `${original}?v=w480 480w, ${original}?v=w960 960w, ${original}?v=w1600 1600w`,
+      `${original}?v=w480 480w, ${original}?v=w960 960w`,
     );
-    const download = screen.getByRole("link", { name: "Download" });
+    const download = screen.getByRole("link", { name: "Download photo 1" });
     expect(download.getAttribute("href")).toBe(original);
     expect(download.getAttribute("download")).toBe("group.jpg");
   });

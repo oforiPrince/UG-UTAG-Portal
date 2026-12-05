@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { api, PortalApiError } from "@/lib/api";
 import { dashboardListReturnTo, withDashboardReturnTo } from "@/lib/dashboard-paths";
 import { memberDocumentPreview, type MemberDocument } from "@/lib/documents";
-import type { DashboardGallery } from "@/lib/galleries";
+import { dashboardGalleryPhoto, type DashboardGallery } from "@/lib/galleries";
 import { humanize } from "@/lib/utils";
 
 type Announcement = { title: string; content_html: string; priority: string };
@@ -109,19 +109,7 @@ function PreviewContent({
             ...gallery,
             images: gallery.items
               .filter((image) => image.publishing_visible !== false)
-              .map((image) => ({
-                id: image.id,
-                url: mediaContentUrl(image.media_asset_id),
-                authenticated_media: true,
-                caption: image.caption,
-                alt_text: image.alt_text ?? null,
-                credit: image.credit ?? null,
-                allow_download: image.allow_download,
-                download_url: image.allow_download
-                  ? mediaContentUrl(image.media_asset_id)
-                  : null,
-                original_filename: image.media_name,
-              })),
+              .map(dashboardGalleryPhoto),
           }}
         />
       );

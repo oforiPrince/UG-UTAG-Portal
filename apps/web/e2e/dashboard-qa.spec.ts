@@ -2514,7 +2514,7 @@ test("moderation previews the five publishing formats in a responsive queue", as
       await expect(preview.getByText("Hidden image")).toHaveCount(0);
       await expect(
         preview.getByRole("img", { name: "Attendees seated at orientation" }),
-      ).toHaveAttribute("src", "/api/v1/media/approved-photo/content?v=w960");
+      ).toHaveAttribute("src", "/api/v1/media/approved-photo/content?v=w480");
       const imageOpener = preview.getByRole("button", { name: "Open image 1 of 1" });
       await imageOpener.click();
       await expect(page.getByRole("button", { name: "Close image viewer" })).toBeFocused();

@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   CalendarClock,
-  Download,
   ExternalLink,
   Eye,
   ImageIcon,
@@ -14,7 +13,6 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -28,6 +26,7 @@ import {
 import { usePublishingPreview } from "@/components/dashboard/publishing-preview";
 import { WorkspaceRichTextValue } from "@/components/dashboard/workspace-rich-text-value";
 import { DashboardLoading } from "@/components/dashboard/dashboard-status";
+import { PublicGalleryViewer } from "@/components/public/public-gallery-viewer";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -36,9 +35,13 @@ import {
   dashboardListReturnTo,
   withDashboardReturnTo,
 } from "@/lib/dashboard-paths";
-import { galleryDetailQueryKey, type DashboardGallery } from "@/lib/galleries";
+import {
+  dashboardGalleryPhoto,
+  galleryDetailQueryKey,
+  type DashboardGallery,
+} from "@/lib/galleries";
 import { workspaces } from "@/lib/workspaces";
-import { cn, humanize } from "@/lib/utils";
+import { humanize } from "@/lib/utils";
 
 type User = { permissions: string[] };
 
@@ -157,7 +160,6 @@ export function GalleryDetailClient({
   const canEdit = user.data?.permissions.includes("content.edit") ?? false;
   const canDelete = user.data?.permissions.includes("records.delete") ?? false;
 
-  const cover = record.items[0];
   return (
     <div className="@container/detail grid min-w-0 gap-4">
       <DetailBackLink href={backHref}>Back to galleries</DetailBackLink>
@@ -169,24 +171,11 @@ export function GalleryDetailClient({
             {humanize(record.status)}
           </span>
         }
-        description={`${imageCount} ${imageCount === 1 ? "image" : "images"} · Last updated ${formatDateTime(record.updated_at)}`}
+        description={`Last updated ${formatDateTime(record.updated_at)}`}
         identity={
           <span className="record-identity">
             <ImageIcon aria-hidden="true" className="size-6" />
           </span>
-        }
-        cover={
-          cover && (
-            <Image
-              fill
-              unoptimized
-              priority
-              alt={cover.caption ?? cover.media_name ?? record.title}
-              className="object-cover"
-              sizes="(max-width: 768px) 90vw, 28vw"
-              src={`/api/v1/media/${cover.media_asset_id}/content?v=w960`}
-            />
-          )
         }
         actions={
           <>
@@ -235,60 +224,12 @@ export function GalleryDetailClient({
             description="Shown in public display order"
           >
             {imageCount ? (
-              <div className="grid gap-3 p-3 sm:grid-cols-2 sm:p-4">
-                {record.items.map((item, index) => (
-                  <figure
-                    key={item.id}
-                    className={cn(
-                      "overflow-hidden rounded-xl bg-ink/5",
-                      index === 0 && imageCount > 1 && "sm:col-span-2",
-                    )}
-                  >
-                    <div
-                      className={cn(
-                        "relative overflow-hidden bg-ink/5",
-                        index === 0 && imageCount > 1
-                          ? "aspect-[16/9]"
-                          : "aspect-[4/3]",
-                      )}
-                    >
-                      <Image
-                        fill
-                        unoptimized
-                        alt={
-                          item.caption ??
-                          item.media_name ??
-                          `${record.title}, image ${index + 1}`
-                        }
-                        className="object-cover"
-                        sizes={
-                          index === 0
-                            ? "(max-width: 1280px) 100vw, 70vw"
-                            : "(max-width: 640px) 100vw, 40vw"
-                        }
-                        priority={index === 0}
-                        src={`/api/v1/media/${item.media_asset_id}/content?v=w480`}
-                      />
-                      <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-3 bg-gradient-to-t from-black/70 via-black/15 to-transparent px-4 pt-10 pb-3 text-white">
-                        <span className="text-xs font-semibold">
-                          Photo {String(index + 1).padStart(2, "0")}
-                        </span>
-                        <span className="inline-flex items-center gap-1.5 rounded bg-black/35 px-2.5 py-1 text-[.6rem] font-bold backdrop-blur-sm">
-                          {item.allow_download ? (
-                            <Download className="size-3" />
-                          ) : null}
-                          {item.allow_download ? "Download on" : "View only"}
-                        </span>
-                      </div>
-                    </div>
-                    {item.caption ? (
-                      <figcaption className="px-4 py-3 text-xs leading-5 text-muted">
-                        {item.caption}
-                      </figcaption>
-                    ) : null}
-                  </figure>
-                ))}
-              </div>
+              <PublicGalleryViewer
+                key={record.id}
+                appearance="dashboard"
+                galleryTitle={record.title}
+                images={record.items.map(dashboardGalleryPhoto)}
+              />
             ) : (
               <div className="dashboard-status-panel">
                 <div>
