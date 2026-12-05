@@ -122,9 +122,9 @@ function AttachmentCard({
       : null;
 
   return (
-    <article className="overflow-hidden rounded-md border border-line bg-white shadow-[0_10px_36px_rgb(23_43_69_/_8%)]">
-      <div className="flex flex-col gap-3 border-b border-line bg-[#172f4d] px-4 py-4 text-white sm:flex-row sm:items-center sm:justify-between sm:px-5">
-        <div className="flex min-w-0 items-start gap-3">
+    <article className="@container/attachment min-w-0 overflow-hidden rounded-md border border-line bg-white shadow-[0_10px_36px_rgb(23_43_69_/_8%)]">
+      <div className="flex min-w-0 flex-col gap-3 border-b border-line bg-[#172f4d] px-4 py-4 text-white sm:px-5 @min-[36rem]/attachment:flex-row @min-[36rem]/attachment:items-start">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
           <span className="mt-0.5 grid size-10 shrink-0 place-items-center rounded-full bg-white/10 text-gold">
             <AttachmentIcon contentType={attachment.content_type} />
           </span>
@@ -132,17 +132,17 @@ function AttachmentCard({
             <p className="text-[.62rem] font-extrabold tracking-[.14em] text-gold uppercase">
               Document {index + 1} · {typeLabel}
             </p>
-            <h3 className="mt-1 truncate text-sm font-bold sm:text-base">
+            <h3 className="mt-1 text-sm font-bold wrap-anywhere sm:text-base">
               {label}
             </h3>
-            <p className="mt-1 text-xs text-white/60">
+            <p className="mt-1 text-xs text-white/60 wrap-anywhere">
               {[sizeLabel, attachment.filename !== label ? attachment.filename : null]
                 .filter(Boolean)
                 .join(" · ") || "Ready to read online"}
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2 sm:justify-end">
+        <div className="flex flex-wrap gap-2 @min-[36rem]/attachment:shrink-0 @min-[36rem]/attachment:justify-end">
           <a
             href={attachment.content_url}
             target="_blank"

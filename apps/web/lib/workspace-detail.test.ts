@@ -21,6 +21,11 @@ describe("workspace detail field sets", () => {
     event_type: "meeting",
     status: "completed",
     publication_status: "published",
+    registration_url: "https://example.test/register",
+    organizer: { name: "Events committee" },
+    attachments: [{ filename: "programme.pdf" }],
+    online_link: "https://example.test/private-meeting",
+    access_code: "meeting-code",
     registered: false,
   };
 
@@ -29,10 +34,15 @@ describe("workspace detail field sets", () => {
       "dashboard.view",
     ]);
     const labels = entries.map((entry) => entry.field.label);
-    expect(labels).toContain("When");
+    expect(labels).toEqual(expect.arrayContaining([
+      "When", "External registration", "Organizer", "Supporting files",
+    ]));
     expect(labels).not.toContain("Slug");
     expect(labels).not.toContain("Summary");
     expect(labels).not.toContain("Description");
+    expect(labels).not.toContain("Publication");
+    expect(labels).not.toContain("Online link");
+    expect(labels).not.toContain("Access code");
     expect(
       detailFieldValue(eventRow, workspaceDetails.events.fields[0]!),
     ).toContain("10:30 AM");

@@ -965,16 +965,19 @@ function isEmptyValue(value: unknown) {
   );
 }
 
+const OBJECT_ITEM_LABEL_KEYS = [
+  "media_name",
+  "filename",
+  "original_filename",
+  "source_name",
+  "title",
+  "name",
+  "label",
+  "full_name",
+];
+
 function objectItemLabel(item: WorkspaceRow, index: number) {
-  for (const key of [
-    "media_name",
-    "filename",
-    "original_filename",
-    "title",
-    "name",
-    "label",
-    "full_name",
-  ]) {
+  for (const key of OBJECT_ITEM_LABEL_KEYS) {
     const value = item[key];
     if (typeof value === "string" && value.trim()) return value.trim();
   }
@@ -982,25 +985,20 @@ function objectItemLabel(item: WorkspaceRow, index: number) {
 }
 
 function objectItemMeta(item: WorkspaceRow) {
-  const skip = new Set([
-    "media_name",
-    "filename",
-    "original_filename",
-    "title",
-    "name",
-    "label",
-    "full_name",
-    "position",
-  ]);
   return Object.entries(item)
     .filter(([key, value]) => {
-      if (skip.has(key) || isTechnicalField(key) || isEmptyValue(value)) {
-        return false;
-      }
-      return true;
+      return (
+        key !== "position" &&
+        !OBJECT_ITEM_LABEL_KEYS.includes(key) &&
+        !isTechnicalField(key) &&
+        !isEmptyValue(value)
+      );
     })
     .map(([key, value]) => {
-      if (key.endsWith("_url") && typeof value === "string" && value) {
+      if (
+        typeof value === "string" &&
+        (key.endsWith("_url") || (key === "url" && /^https?:\/\//i.test(value)))
+      ) {
         return { key, label: humanize(key), href: value, text: "Open" };
       }
       return {
@@ -1125,13 +1123,13 @@ export function ValueDisplay({
       );
     }
     return (
-      <span className="grid gap-1.5">
+      <span className="grid min-w-0 grid-cols-1 gap-1.5">
         {value.map((item, index) => {
           if (!item || typeof item !== "object") {
             return (
               <span
                 key={index}
-                className="rounded-lg border border-line bg-panel px-3 py-2 text-[.7rem]"
+                className="min-w-0 rounded-lg border border-line bg-panel px-3 py-2 text-[.7rem] wrap-anywhere"
               >
                 {display(item, fieldKey)}
               </span>
@@ -1143,29 +1141,34 @@ export function ValueDisplay({
           return (
             <span
               key={index}
-              className="flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-lg border border-line bg-panel px-3 py-2 text-[.7rem] leading-5"
+              className="grid min-w-0 grid-cols-1 gap-1 rounded-lg border border-line bg-panel px-3 py-2 text-[.7rem] leading-5"
             >
-              <b className="min-w-0 truncate font-bold text-ink">{label}</b>
-              {meta.map((entry) =>
-                "href" in entry && entry.href ? (
-                  <a
-                    key={entry.key}
-                    href={entry.href}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="shrink-0 font-bold text-coral underline-offset-2 hover:underline"
-                  >
-                    {entry.text}
-                  </a>
-                ) : (
-                  <span key={entry.key} className="shrink-0 text-muted">
-                    <span className="font-semibold text-ink/55">
-                      {entry.label}
-                    </span>
-                    {": "}
-                    {entry.text}
-                  </span>
-                ),
+              <b className="min-w-0 font-bold text-ink wrap-anywhere">{label}</b>
+              {meta.length > 0 && (
+                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+                  {meta.map((entry) =>
+                    "href" in entry && entry.href ? (
+                      <a
+                        key={entry.key}
+                        href={entry.href}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={`${entry.text} ${label}`}
+                        className="shrink-0 font-bold text-coral underline-offset-2 hover:underline"
+                      >
+                        {entry.text}
+                      </a>
+                    ) : (
+                      <span key={entry.key} className="min-w-0 max-w-full text-muted wrap-anywhere">
+                        <span className="font-semibold text-ink/55">
+                          {entry.label}
+                        </span>
+                        {": "}
+                        {entry.text}
+                      </span>
+                    ),
+                  )}
+                </span>
               )}
             </span>
           );

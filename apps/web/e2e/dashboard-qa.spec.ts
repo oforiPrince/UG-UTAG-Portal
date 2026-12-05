@@ -2066,6 +2066,161 @@ test("keeps the executive roster table scrollable on a narrow screen", async ({
   await expect(scrollArea).toHaveCSS("overflow-x", "visible");
 });
 
+test("keeps long source labels, filenames and actions inside their cards", async ({ page }) => {
+  const filename = `PRESS_RELEASE_${"SAFEGUARDING_UNIVERSITY_AUTONOMY_".repeat(6)}2026.pdf`;
+  const sourceName = `ASSOCIATION_${"ACADEMIC_FREEDOM_".repeat(8)}STATEMENT`;
+  const sourceUrl = "https://example.test/statement";
+  const attachmentUrl = "/api/v1/media/long-filename/content";
+  const article = {
+    id: "article-attachments",
+    slug: "long-attachment-name",
+    title: "Article with a long attachment name",
+    excerpt: "",
+    content_html: "<p>Read the <strong>statement and accompanying file</strong>.</p>",
+    featured_media_id: "story-cover",
+    tags: [],
+    citations: [{ source_name: sourceName, url: sourceUrl }],
+    attachments: [{
+      media_asset_id: "long-filename",
+      filename,
+      content_type: "application/pdf",
+      byte_size: 1_363_148,
+      content_url: attachmentUrl,
+    }],
+    published_at: instant,
+    status: "published",
+  };
+  await page.routeWebSocket("**/api/v1/realtime", () => {});
+  await signInFixture(page);
+  await mockApi(page, (url) =>
+    url.pathname === "/api/v1/content/articles/article-attachments"
+      ? { body: article }
+      : undefined,
+  );
+  await page.route(`**${attachmentUrl}`, (route) =>
+    route.fulfill({ body: attachmentPdf(), contentType: "application/pdf" }),
+  );
+  await page.route("**/api/v1/media/story-cover/content", (route) =>
+    route.fulfill({
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="navy"/></svg>',
+      contentType: "image/svg+xml",
+    }),
+  );
+  await page.goto("/dashboard/news/article-attachments");
+
+  const story = page.getByRole("region", { name: "Story" });
+  await expect(story.locator("strong")).toHaveText("statement and accompanying file");
+  await expect(story.getByText("Summary", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Media", exact: true })).toBeVisible();
+  expect(await page.locator('main section[aria-label]').evaluateAll((sections) =>
+    sections.map((section) => section.getAttribute("aria-label")),
+  )).toEqual(["Story", "Publishing", "Sources and attachments", "Media"]);
+
+  const details = page.locator("#record-sources");
+  const widths = [320, 820, 1470];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(details.getByText(filename, { exact: true })).toBeVisible();
+    const card = details.getByText(filename, { exact: true }).locator("..");
+    expect(await card.evaluate((node) => node.scrollWidth)).toBeLessThanOrEqual(
+      (await card.evaluate((node) => node.clientWidth)) + 1,
+    );
+    const filenameLines = await details.getByText(filename, { exact: true }).evaluate((node) => {
+      const text = document.createRange();
+      text.selectNodeContents(node);
+      return [...text.getClientRects()].filter((rect) => rect.width > 0).length;
+    });
+    expect(filenameLines).toBeGreaterThan(1);
+    await expect(details.getByText(sourceName, { exact: true })).toBeVisible();
+    await expect(details.getByRole("link", { name: `Open ${sourceName}` })).toHaveAttribute("href", sourceUrl);
+    await expect(details.getByRole("link", { name: `Open ${filename}` })).toHaveAttribute("href", attachmentUrl);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  const preview = page.getByRole("dialog", { name: "Publishing preview" });
+  const files = preview.getByRole("region", { name: "Supporting documents" });
+  const card = files.getByRole("article");
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(card.getByText(`1.3 MB · ${filename}`, { exact: true })).toBeVisible();
+    expect(await card.evaluate((node) => node.scrollWidth)).toBeLessThanOrEqual(
+      (await card.evaluate((node) => node.clientWidth)) + 1,
+    );
+    await expect(card.getByRole("link", { name: "Open", exact: true })).toBeVisible();
+    await expect(card.getByRole("link", { name: "Download" })).toHaveAttribute("download", filename);
+    await expect(preview.getByRole("link", { name: sourceName })).toHaveAttribute("href", sourceUrl);
+  }
+});
+
+test("shows descriptions and resources on event, document, media, and gallery detail pages", async ({ page }) => {
+  const filename = "forum-programme.pdf";
+  const fileUrl = "/api/v1/media/programme/content";
+  const file = { filename, content_type: "application/pdf", content_url: fileUrl };
+  const registrationUrl = "https://example.test/forum/registration";
+  const media = {
+    id: "forum-cover",
+    original_filename: "forum-cover.png",
+    content_type: "image/png",
+    alt_text: "Members at the annual forum",
+    caption: "Questions from the floor after the opening address.",
+    credit: "Association communications team",
+  };
+  const records = {
+    "/api/v1/events/event-1": {
+      ...event,
+      description_html: "<p>The forum is open to all members.</p>",
+      registration_url: registrationUrl,
+      organizer: { name: "Programme committee" },
+      attachments: [file],
+    },
+    "/api/v1/documents/document-1": {
+      ...documentFixture,
+      description_html: "<p>The official programme and briefing notes.</p>",
+      version: 2,
+      files: [file],
+    },
+    "/api/v1/media/forum-cover": media,
+    "/api/v1/galleries/gallery-1": {
+      ...gallery,
+      status: "published",
+      description: "<p>A record of the orientation activities.</p>",
+    },
+  };
+  await page.routeWebSocket("**/api/v1/realtime", () => {});
+  await signInFixture(page);
+  await mockApi(page, (url) => {
+    const record = records[url.pathname as keyof typeof records];
+    return record ? { body: record } : undefined;
+  }, { ...member, permissions: [...member.permissions, "media.view"] });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/dashboard/events/event-1");
+  await expect(page.getByText("The forum is open to all members.")).toBeVisible();
+  await expect(page.getByText("Programme committee", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: registrationUrl })).toHaveAttribute("href", registrationUrl);
+  await expect(page.getByRole("region", { name: "Event resources" })
+    .getByRole("link", { name: `Open ${filename}` })).toHaveAttribute("href", fileUrl);
+
+  await page.goto("/dashboard/documents/document-1");
+  await expect(page.getByText("The official programme and briefing notes.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Files and version" })
+    .getByRole("link", { name: `Open ${filename}` })).toHaveAttribute("href", fileUrl);
+
+  await page.goto("/dashboard/media/forum-cover");
+  const description = page.getByRole("region", { name: "Description and credit" });
+  await expect(description.getByText(media.alt_text)).toBeVisible();
+  await expect(description.getByText(media.caption)).toBeVisible();
+  await expect(description.getByText(media.credit)).toBeVisible();
+
+  await page.goto("/dashboard/galleries/gallery-1");
+  const introduction = page.getByRole("region", { name: "Introduction" });
+  await expect(introduction.getByText("A record of the orientation activities.")).toBeVisible();
+  const images = page.getByRole("region", { name: "Gallery images" });
+  await expect(images).toBeVisible();
+  expect((await introduction.boundingBox())!.y).toBeLessThan((await images.boundingBox())!.y);
+});
+
 function attachmentPdf() {
   const drawing = "0 0 0 rg\n20 20 160 160 re f\n";
   const objects = [
@@ -2124,6 +2279,9 @@ test("renders authenticated PDF attachments without framing them", async ({ page
   );
 
   await page.goto("/dashboard/news/article-pdfs");
+  const story = page.getByRole("region", { name: "Story" });
+  await expect(story.getByText(article.excerpt)).toBeVisible();
+  await expect(story.getByText("Review the attached documents.")).toBeVisible();
   await page.getByRole("button", { name: "Preview", exact: true }).click();
   const preview = page.getByRole("dialog", { name: "Publishing preview" });
   const attachments = preview.getByRole("region", { name: "Supporting documents" });

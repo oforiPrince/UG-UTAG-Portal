@@ -221,6 +221,14 @@ export function GalleryDetailClient({
 
       <div className="grid min-w-0 items-start gap-5 @min-[55rem]/detail:grid-cols-[minmax(0,1fr)_minmax(15rem,30%)]">
         <div className="grid min-w-0 gap-5">
+          {record.description && (
+            <DetailPanel title="Introduction" icon={PanelsTopLeft}>
+              <div className="p-4 [overflow-wrap:anywhere] sm:p-5 [&_.rich-text-content]:min-h-0 [&_.rich-text-content]:p-0 [&_.rich-text-content]:text-sm">
+                <WorkspaceRichTextValue html={record.description} />
+              </div>
+            </DetailPanel>
+          )}
+
           <DetailPanel
             title="Gallery images"
             icon={ImageIcon}
@@ -303,14 +311,6 @@ export function GalleryDetailClient({
               </div>
             )}
           </DetailPanel>
-
-          {record.description && (
-            <DetailPanel title="Introduction" icon={PanelsTopLeft}>
-              <div className="p-4 [overflow-wrap:anywhere] sm:p-5 [&_.rich-text-content]:min-h-0 [&_.rich-text-content]:p-0 [&_.rich-text-content]:text-sm">
-                <WorkspaceRichTextValue html={record.description} />
-              </div>
-            </DetailPanel>
-          )}
         </div>
 
         <aside className="grid min-w-0 gap-4 @min-[55rem]/detail:sticky @min-[55rem]/detail:top-24">

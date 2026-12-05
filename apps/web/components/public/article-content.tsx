@@ -200,7 +200,7 @@ export function ArticleContent({
                 </h2>
                 <ul className="mt-4 grid gap-2">
                   {article.citations.map((citation) => (
-                    <li key={citation.url}>
+                    <li key={citation.url} className="min-w-0 wrap-anywhere">
                       <a
                         href={citation.url}
                         target="_blank"

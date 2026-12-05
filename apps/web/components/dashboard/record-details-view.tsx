@@ -59,7 +59,6 @@ const CHIP_KEYS = new Set([
   "status",
   "event_type",
   "category",
-  "priority",
   "publication_status",
   "outcome",
   "payment_status",
@@ -94,6 +93,8 @@ const PROSE_KEYS = new Set([
   "excerpt",
   "summary",
   "biography_html",
+  "alt_text",
+  "caption",
   "notes",
   "error_message",
 ]);
@@ -216,17 +217,24 @@ function ValueNode({
   }
   if (typeof entry.value === "string") {
     const value = entry.value.trim();
+    const webLink =
+      (entry.key.endsWith("_url") || entry.key === "website") &&
+      /^https?:\/\/[^\s/]+/i.test(value);
     const href =
       entry.key === "email" && /^[^\s@?&#]+@[^\s@?&#]+$/.test(value)
         ? `mailto:${encodeURIComponent(value).replace("%40", "@")}`
         : ["phone", "phone_number"].includes(entry.key) &&
             /^\+?[0-9(). -]+$/.test(value)
           ? `tel:${value.replace(/[^+\d]/g, "")}`
-          : undefined;
+          : webLink
+            ? value
+            : undefined;
     if (href) {
       return (
         <a
           href={href}
+          target={webLink ? "_blank" : undefined}
+          rel={webLink ? "noreferrer" : undefined}
           className="font-semibold text-coral underline-offset-4 hover:underline"
         >
           {value}
@@ -532,42 +540,6 @@ export function RecordDetailsView(props: RecordDetailsProps) {
         </nav>
       )}
 
-      {featured && (
-        <DetailPanel title="Media" icon={ImageIcon}>
-          <div className="grid gap-3 p-3 sm:p-4">
-            <div className="relative h-[clamp(11rem,31vw,24rem)] overflow-hidden rounded-xl bg-panel">
-              <Image
-                fill
-                unoptimized
-                alt={featured.alt}
-                className="object-contain"
-                sizes="(max-width: 768px) 100vw, 70vw"
-                src={`/api/v1/media/${featured.id}/content`}
-              />
-            </div>
-            {additional.length > 0 && (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                {additional.map((image) => (
-                  <div
-                    key={image.id}
-                    className="relative aspect-[4/3] overflow-hidden rounded-lg bg-panel"
-                  >
-                    <Image
-                      fill
-                      unoptimized
-                      alt={image.alt}
-                      className="object-cover"
-                      sizes="(max-width: 640px) 50vw, 30vw"
-                      src={`/api/v1/media/${image.id}/content`}
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </DetailPanel>
-      )}
-
       {groups.length ? (
         <div
           className={cn(
@@ -660,6 +632,42 @@ export function RecordDetailsView(props: RecordDetailsProps) {
             No additional details for this {noun.toLowerCase()}.
           </p>
         )
+      )}
+
+      {featured && (
+        <DetailPanel title="Media" icon={ImageIcon}>
+          <div className="grid gap-3 p-3 sm:p-4">
+            <div className="relative h-[clamp(11rem,31vw,24rem)] overflow-hidden rounded-xl bg-panel">
+              <Image
+                fill
+                unoptimized
+                alt={featured.alt}
+                className="object-contain"
+                sizes="(max-width: 768px) 100vw, 70vw"
+                src={`/api/v1/media/${featured.id}/content`}
+              />
+            </div>
+            {additional.length > 0 && (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {additional.map((image) => (
+                  <div
+                    key={image.id}
+                    className="relative aspect-[4/3] overflow-hidden rounded-lg bg-panel"
+                  >
+                    <Image
+                      fill
+                      unoptimized
+                      alt={image.alt}
+                      className="object-cover"
+                      sizes="(max-width: 640px) 50vw, 30vw"
+                      src={`/api/v1/media/${image.id}/content`}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </DetailPanel>
       )}
     </div>
   );
