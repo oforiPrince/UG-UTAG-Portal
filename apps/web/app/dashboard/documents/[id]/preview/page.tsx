@@ -1,14 +1,20 @@
-import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 
-import { MemberDocumentPreviewClient } from "./preview-client";
+import { publishingPreviewLink } from "@/lib/dashboard-paths";
 
-export const metadata: Metadata = { title: "Document preview" };
-
-export default async function MemberDocumentPreviewPage({
+export default async function LegacyDocumentPreviewPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ returnTo?: string | string[] }>;
 }) {
-  const { id } = await params;
-  return <MemberDocumentPreviewClient id={id} />;
+  const [{ id }, { returnTo }] = await Promise.all([params, searchParams]);
+  redirect(
+    publishingPreviewLink(
+      "document",
+      id,
+      typeof returnTo === "string" ? returnTo : undefined,
+    ),
+  );
 }

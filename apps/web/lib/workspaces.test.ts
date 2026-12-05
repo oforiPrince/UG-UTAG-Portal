@@ -49,9 +49,7 @@ describe("workspace content editors", () => {
       openMode: "panel",
       previewKind: "document",
     });
-    expect(preview?.href?.({ id: "document-1" })).toBe(
-      "/dashboard/documents/document-1/preview",
-    );
+    expect(preview?.href).toBeUndefined();
   });
 
   it("attaches curated detail schemas for every workspace", () => {
@@ -256,27 +254,16 @@ describe("workspace content editors", () => {
       accept: "image",
       isPrivate: false,
       aspect: "portrait",
+      library: "public",
     });
     expect(executivePhoto?.type).toBe("media");
     expect(executivePhoto?.required).toBe(true);
-    expect(
-      memberPhoto?.optionSource?.filter?.({
-        content_type: "image/jpeg",
-        is_private: false,
-      }),
-    ).toBe(true);
-    expect(
-      memberPhoto?.optionSource?.filter?.({
-        content_type: "image/jpeg",
-        is_private: true,
-      }),
-    ).toBe(false);
-    expect(
-      memberPhoto?.optionSource?.filter?.({
-        content_type: "application/pdf",
-        is_private: false,
-      }),
-    ).toBe(false);
+    expect(executivePhoto?.media).toMatchObject({
+      accept: "image",
+      isPrivate: false,
+      aspect: "portrait",
+      library: "public",
+    });
   });
 
   it.each([

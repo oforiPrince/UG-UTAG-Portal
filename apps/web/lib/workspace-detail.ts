@@ -33,7 +33,7 @@ export type WorkspaceDetailConfig = {
   staffFields?: WorkspaceDetailField[];
 };
 
-export type WorkspacePreviewKind = "document" | "news";
+export type { PublishingPreviewKind as WorkspacePreviewKind } from "@/lib/dashboard-paths";
 
 function isEmptyDetailValue(value: unknown) {
   if (value == null || value === "") return true;
@@ -42,7 +42,7 @@ function isEmptyDetailValue(value: unknown) {
   if (typeof value === "object") return Object.keys(value).length === 0;
   if (
     typeof value === "string" &&
-    ["[]", "{}", "Not provided"].includes(value.trim())
+    ["", "[]", "{}", "Not provided"].includes(value.trim())
   ) {
     return true;
   }
@@ -181,6 +181,19 @@ export function visibleDetailEntries(
       return { field, value };
     })
     .filter(({ value }) => !hideEmpty || !isEmptyDetailValue(value));
+}
+
+export function additionalDetailEntries(
+  row: WorkspaceDetailRow,
+  detail: WorkspaceDetailConfig,
+  permissions: string[],
+  listedKeys: ReadonlySet<string>,
+) {
+  return visibleDetailEntries(row, detail, permissions).filter(({ field, value }) =>
+    !isEmptyDetailValue(value) &&
+    !listedKeys.has(field.key) &&
+    !(field.compose?.length && field.compose.every((key) => listedKeys.has(key) || isEmptyDetailValue(row[key]))),
+  );
 }
 
 export const workspaceDetails: Record<string, WorkspaceDetailConfig> = {
@@ -501,17 +514,6 @@ export const workspaceDetails: Record<string, WorkspaceDetailConfig> = {
       { key: "created_at", label: "Created", format: "datetime" },
     ],
   },
-  analytics: {
-    noun: "Metric",
-    titleKey: "key",
-    hideEmpty: true,
-    fields: [
-      { key: "group", label: "Group", format: "status" },
-      { key: "value", label: "Value" },
-      { key: "period", label: "Period" },
-      { key: "description", label: "Description" },
-    ],
-  },
   audit: {
     noun: "Audit entry",
     titleKey: "action",
@@ -545,19 +547,6 @@ export const workspaceDetails: Record<string, WorkspaceDetailConfig> = {
     fields: [
       { key: "description", label: "Description" },
       { key: "enabled", label: "Enabled", format: "boolean" },
-    ],
-  },
-  jobs: {
-    noun: "Job",
-    titleKey: "kind",
-    hideEmpty: true,
-    managePermission: "jobs.manage",
-    fields: [
-      { key: "status", label: "Status", format: "status" },
-      { key: "progress", label: "Progress" },
-      { key: "created_at", label: "Created", format: "datetime" },
-      { key: "updated_at", label: "Updated", format: "datetime" },
-      { key: "error_message", label: "Issue" },
     ],
   },
 };

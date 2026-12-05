@@ -22,11 +22,12 @@ from utag_api.models import (
     Document,
     DocumentFile,
     Event,
-    EventAttachment,
     Gallery,
     GalleryItem,
 )
+from utag_api.routers.events import event_attachment_map, event_counts, serialize_event
 from utag_api.schemas.common import ApiModel
+from utag_api.schemas.domain import EventView
 from utag_api.services.audiences import includes_general_public
 from utag_api.services.events import record_change
 from utag_api.services.features import feature_required
@@ -77,6 +78,7 @@ class ModerationPreview(ApiModel):
     status: str
     media_asset_ids: list[UUID] = Field(default_factory=list)
     details: dict[str, str] = Field(default_factory=dict)
+    event: EventView | None = None
 
 
 def _status(item: ModeratedModel) -> str:
@@ -232,8 +234,8 @@ async def preview(
     db: DbSession,
     principal: Annotated[Principal, Depends(require_permissions("content.view"))],
 ) -> ModerationPreview:
-    del principal
     item = await _load_item(db, kind, item_id)
+    event: EventView | None = None
     media_asset_ids: list[UUID] = []
     details: dict[str, str] = {}
     body_html = ""
@@ -259,15 +261,16 @@ async def preview(
         body_html = item.description_html
         if item.featured_media_id:
             media_asset_ids.append(item.featured_media_id)
-        media_asset_ids.extend(
-            (
-                await db.scalars(
-                    select(EventAttachment.media_asset_id).where(
-                        EventAttachment.event_id == item_id
-                    )
-                )
-            ).all()
+        attachment_map = await event_attachment_map(db, [item_id])
+        attachments = attachment_map.get(item_id, [])
+        counts, registered = await event_counts(db, [item_id], principal.user.id)
+        event = serialize_event(
+            item,
+            counts.get(item_id, 0),
+            item_id in registered,
+            attachments=attachments,
         )
+        media_asset_ids.extend(attachment.media_asset_id for attachment in event.attachments)
         details["Date"] = str(item.start_date)
         details["Venue"] = item.venue or "Online"
         details["Type"] = item.event_type
@@ -318,6 +321,7 @@ async def preview(
         status=_status(item),
         media_asset_ids=media_asset_ids,
         details=details,
+        event=event,
     )
 
 

@@ -1,9 +1,9 @@
 "use client";
 
 import { AlertTriangle, LoaderCircle, X } from "lucide-react";
-import { useEffect, useRef } from "react";
-import { createPortal } from "react-dom";
+import { useId } from "react";
 
+import { DashboardOverlay } from "@/components/dashboard/dashboard-overlay";
 import { Button } from "@/components/ui/button";
 
 export type ConfirmDialogState = {
@@ -28,125 +28,54 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const dialogRef = useRef<HTMLDivElement>(null);
+  const descriptionId = useId();
+  if (!open) return null;
 
-  useEffect(() => {
-    if (!open) return;
-    const previousFocus =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    const frame = window.requestAnimationFrame(() =>
-      dialogRef.current?.querySelector<HTMLElement>("button")?.focus(),
-    );
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) {
-        event.preventDefault();
-        onCancel();
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const controls = Array.from(
-        dialogRef.current?.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ) ?? [],
-      );
-      if (!controls.length) return;
-      const first = controls[0];
-      const last = controls.at(-1);
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last?.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first?.focus();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      document.removeEventListener("keydown", onKeyDown);
-      previousFocus?.focus();
-    };
-  }, [busy, onCancel, open]);
-
-  if (!open || typeof document === "undefined") return null;
-
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[120] grid place-items-center bg-ink/20 p-4"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !busy) onCancel();
-      }}
-      role="presentation"
+  return (
+    <DashboardOverlay
+      role="alertdialog"
+      label={title}
+      describedBy={descriptionId}
+      opener={null}
+      onClose={() => { if (!busy) onCancel(); }}
+      className="fixed inset-0 m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-md rounded-2xl border border-line bg-paper p-0 text-ink shadow-2xl backdrop:bg-black/45"
     >
-      <div
-        ref={dialogRef}
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="confirm-dialog-title"
-        aria-describedby="confirm-dialog-description"
-        className="w-full max-w-md overflow-hidden rounded-[1.6rem] bg-paper shadow-[0_30px_90px_rgba(4,16,31,.32)]"
-      >
-        <div className="flex items-start gap-4 p-7 sm:p-8">
-          <span
-            className={`grid size-12 shrink-0 place-items-center rounded-2xl ${
-              danger
-                ? "bg-red-500/12 text-red-700 dark:text-red-300"
-                : "bg-gold/18 text-ink"
-            }`}
-          >
+      <header className="flex items-start gap-3 px-4 pt-4 sm:px-6 sm:pt-5">
+        {danger ? (
+          <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-red-500/12 text-red-700 dark:text-red-300">
             <AlertTriangle className="size-5" aria-hidden="true" />
           </span>
-          <div className="min-w-0 flex-1">
-            <p className="eyebrow text-gold">Please confirm</p>
-            <h2
-              id="confirm-dialog-title"
-              className="display-type mt-2 text-2xl leading-tight"
-            >
-              {title}
-            </h2>
-            <p
-              id="confirm-dialog-description"
-              className="mt-3 text-sm leading-6 text-muted"
-            >
-              {description}
-            </p>
-          </div>
-          <Button
-            size="icon"
-            variant="ghost"
-            className="-mr-2 -mt-1 text-muted"
-            disabled={busy}
-            onClick={onCancel}
-            aria-label="Close confirmation"
-          >
-            <X className="size-4" />
-          </Button>
-        </div>
-        <div className="flex justify-end gap-2 px-7 pt-0 pb-6 sm:px-8 sm:pb-7">
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={busy}
-            onClick={onCancel}
-          >
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            disabled={busy}
-            className={
-              danger ? "bg-red-700 text-white hover:bg-red-800" : undefined
-            }
-            onClick={onConfirm}
-          >
-            {busy ? <LoaderCircle className="size-4 animate-spin" /> : null}
-            {confirmLabel}
-          </Button>
-        </div>
+        ) : null}
+        <h2 className="min-w-0 flex-1 self-center text-lg leading-snug font-semibold wrap-anywhere">{title}</h2>
+        <Button type="button" size="icon" variant="ghost" className="-mt-1 -mr-1 shrink-0 rounded-lg text-muted" disabled={busy} onClick={onCancel} aria-label="Close confirmation">
+          <X aria-hidden="true" className="size-5" />
+        </Button>
+      </header>
+      <div className="px-4 pt-2 pb-4 sm:px-6 sm:pb-5">
+        <p id={descriptionId} className="text-sm leading-6 text-muted wrap-anywhere">{description}</p>
       </div>
-    </div>,
-    document.body,
+      <footer className="flex flex-wrap justify-end gap-2 border-t border-line bg-panel/60 px-4 py-3 sm:px-6">
+        <Button
+          type="button"
+          variant="ghost"
+          className="rounded-lg px-3"
+          disabled={busy}
+          onClick={onCancel}
+          data-initial-focus
+        >
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          variant={danger ? "danger" : "primary"}
+          disabled={busy}
+          className="h-auto max-w-full rounded-lg px-3 py-2 text-center whitespace-normal"
+          onClick={onConfirm}
+        >
+          {busy ? <LoaderCircle aria-hidden="true" className="size-4 shrink-0 animate-spin" /> : null}
+          {confirmLabel}
+        </Button>
+      </footer>
+    </DashboardOverlay>
   );
 }

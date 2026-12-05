@@ -45,9 +45,9 @@ Buttons are shown only when the signed-in role has the corresponding permission.
 
 ### Overview
 
-Open **Overview** for role-aware membership totals, upcoming events, unread
-notifications, and the Association Pulse activity stream. Values show their
-freshness and update from committed server data.
+Open **Overview** for role-aware membership totals, upcoming events, and unread
+notifications. Users with audit access can also see recent activity. Values
+show their freshness and update from committed server data.
 
 ### Profile and password
 
@@ -154,9 +154,10 @@ event, document, gallery, advert, or carousel slide still uses the asset.
 
 ### Homepage carousel
 
-Open **Homepage carousel** and select **New slide**. Choose a ready public image
-from the media-library picker, add title/description and an optional HTTPS link,
-set display order, then enable **Published**. The public homepage supplies manual
+In **Settings**, open **Portal settings**, then **Homepage carousel** and select
+**New slide**. Choose a ready public image from the media-library picker and add
+a title, description, and optional HTTPS link. Set the display order, then enable
+**Published**. The public homepage supplies manual
 previous/next controls and does not automatically rotate. **Delete slide**
 permanently removes the slide while retaining its shared media asset.
 
@@ -198,14 +199,14 @@ inventory, scheduling, creative references, prices and order states. Public
 placements accept only server-defined media and links—never arbitrary script or
 unsanitized advert HTML.
 
-### Audit, settings, feature flags, and jobs
+### Settings
 
-- **Audit** records security and administrative changes with actor, action,
-  resource, outcome and request context.
+- In **Settings**, open **Activity log** to review security and administrative
+  changes, including the actor, action, resource, outcome, and request context.
+  Access requires the audit permission.
 - **Settings** controls public and operational values without exposing secrets.
-- **Feature flags** provides controlled rollout switches.
-- **Jobs** shows durable background-work state, input/output summaries and
-  failures.
+- In **Settings**, open **System configuration** to check whether email, SMS,
+  and Google Drive are configured and manage feature flags.
 
 ## 5. Safe operating rules
 
@@ -218,8 +219,8 @@ unsanitized advert HTML.
   approval.
 - Review the target record and consequence shown by every high-risk
   confirmation.
-- Do not retry a slow import or publication repeatedly; check **Jobs** and the
-  live status first.
+- Check the status shown in the relevant workspace before retrying a slow import
+  or publication.
 - Report unexpected permission access, missing migrated data, or file checksum
   concerns immediately and do not attempt an ad-hoc database correction.
 

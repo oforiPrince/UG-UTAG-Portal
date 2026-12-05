@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEventHandler,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -26,9 +27,9 @@ type MenuPosition = { top: number; left: number };
 function menuPositionFor(
   trigger: HTMLElement,
   menuHeight: number,
+  width: number,
 ): MenuPosition {
   const rect = trigger.getBoundingClientRect();
-  const width = 192;
   const gap = 4;
   const viewportPad = 8;
   let top = rect.bottom + gap;
@@ -58,7 +59,7 @@ function IconActionButton({
   expanded?: boolean;
   controls?: string;
   hasPopup?: boolean;
-  onClick: () => void;
+  onClick: MouseEventHandler<HTMLButtonElement>;
   children: ReactNode;
 }) {
   const popupProps = hasPopup
@@ -114,31 +115,37 @@ export function WorkspaceRowActions({
   onEdit,
   onDelete,
   compact = false,
+  detail = false,
 }: {
   actions: RowActionSet;
   pending?: boolean;
-  onView: () => void;
+  onView?: (opener: HTMLButtonElement) => void;
   onMutation: (mutation: WorkspaceMutation) => void;
   onEdit: () => void;
   onDelete: () => void;
   compact?: boolean;
+  detail?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [menuHost, setMenuHost] = useState<HTMLElement | null>(null);
+  const open = menuHost !== null;
   const [position, setPosition] = useState<MenuPosition | null>(null);
   const menuId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLSpanElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const overflow = overflowRowItems(actions);
+  const menuWidth = detail ? 224 : 192;
 
   const updatePosition = useCallback(() => {
     if (!triggerRef.current) return;
     const estimatedHeight = Math.min(320, 8 + overflow.length * 40);
-    setPosition(menuPositionFor(triggerRef.current, estimatedHeight));
-  }, [overflow.length]);
+    setPosition(
+      menuPositionFor(triggerRef.current, estimatedHeight, menuWidth),
+    );
+  }, [menuWidth, overflow.length]);
 
   const closeMenu = useCallback((restoreFocus = false) => {
-    setOpen(false);
+    setMenuHost(null);
     setPosition(null);
     if (restoreFocus) {
       triggerRef.current?.querySelector("button")?.focus();
@@ -150,15 +157,19 @@ export function WorkspaceRowActions({
     updatePosition();
     if (menuRef.current && triggerRef.current) {
       setPosition(
-        menuPositionFor(triggerRef.current, menuRef.current.offsetHeight),
+        menuPositionFor(
+          triggerRef.current,
+          menuRef.current.offsetHeight,
+          menuWidth,
+        ),
       );
       menuItems(menuRef.current)[0]?.focus();
     }
-  }, [open, updatePosition]);
+  }, [menuWidth, open, updatePosition]);
 
   useEffect(() => {
     if (!open) return;
-    function onPointerDown(event: MouseEvent) {
+    function onPointerDown(event: PointerEvent) {
       const target = event.target as Node;
       if (
         containerRef.current?.contains(target) ||
@@ -168,22 +179,14 @@ export function WorkspaceRowActions({
       }
       closeMenu();
     }
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeMenu(true);
-      }
-    }
     function onReposition() {
       updatePosition();
     }
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("resize", onReposition);
     window.addEventListener("scroll", onReposition, true);
     return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("resize", onReposition);
       window.removeEventListener("scroll", onReposition, true);
     };
@@ -211,15 +214,15 @@ export function WorkspaceRowActions({
   }
 
   const menu =
-    open && position && typeof document !== "undefined"
+    menuHost && position
       ? createPortal(
           <div
             ref={menuRef}
             id={menuId}
             role="menu"
-            aria-label="Row actions"
-            className="workspace-folio fixed z-[95] min-w-48 overflow-hidden rounded-xl py-1"
-            style={{ top: position.top, left: position.left }}
+            aria-label={detail ? "Record actions" : "Row actions"}
+            className="workspace-folio fixed z-[95] max-h-[calc(100dvh-1rem)] overflow-y-auto rounded-xl py-1 shadow-lg"
+            style={{ top: position.top, left: position.left, width: menuWidth }}
             onClick={(event) => event.stopPropagation()}
             onMouseDown={(event) => event.stopPropagation()}
             onKeyDown={onMenuKeyDown}
@@ -237,8 +240,13 @@ export function WorkspaceRowActions({
                     danger ? "text-red-700 dark:text-red-300" : "text-ink",
                   )}
                   disabled={pending}
+                  aria-haspopup={
+                    item.kind === "mutation" && item.mutation.previewKind
+                      ? "dialog"
+                      : undefined
+                  }
                   onClick={() => {
-                    closeMenu();
+                    closeMenu(true);
                     if (item.kind === "update") onEdit();
                     else if (item.kind === "delete") onDelete();
                     else onMutation(item.mutation);
@@ -255,7 +263,7 @@ export function WorkspaceRowActions({
               );
             })}
           </div>,
-          document.body,
+          menuHost,
         )
       : null;
 
@@ -264,15 +272,20 @@ export function WorkspaceRowActions({
       closeMenu();
       return;
     }
-    if (triggerRef.current) {
+    const trigger = triggerRef.current;
+    if (trigger) {
       setPosition(
         menuPositionFor(
-          triggerRef.current,
+          trigger,
           Math.min(320, 8 + overflow.length * 40),
+          menuWidth,
         ),
       );
     }
-    setOpen(true);
+    setMenuHost(
+      trigger?.closest<HTMLElement>("dialog[open], .dashboard-canvas") ??
+        document.body,
+    );
   }
 
   return (
@@ -280,24 +293,54 @@ export function WorkspaceRowActions({
       ref={containerRef}
       className="relative flex flex-nowrap items-center justify-end gap-0.5"
       onClick={(event) => event.stopPropagation()}
-      onKeyDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (open && event.key === "Escape") {
+          event.preventDefault();
+          closeMenu(true);
+        }
+        event.stopPropagation();
+      }}
     >
-      <IconActionButton compact={compact} label="View" onClick={onView}>
-        <Eye className="size-3.5" aria-hidden="true" />
-      </IconActionButton>
+      {onView && (
+        <IconActionButton
+          compact={compact}
+          label="View"
+          onClick={(event) => {
+            closeMenu();
+            onView(event.currentTarget);
+          }}
+        >
+          <Eye className="size-3.5" aria-hidden="true" />
+        </IconActionButton>
+      )}
       {overflow.length ? (
         <>
           <span ref={triggerRef} className="inline-flex">
-            <IconActionButton
-              compact={compact}
-              label="More actions"
-              hasPopup
-              expanded={open}
-              controls={menuId}
-              onClick={toggleOverflow}
-            >
-              <MoreHorizontal className="size-3.5" aria-hidden="true" />
-            </IconActionButton>
+            {detail ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="min-h-11 rounded-lg"
+                aria-haspopup="menu"
+                aria-expanded={open}
+                aria-controls={menuId}
+                onClick={toggleOverflow}
+              >
+                <MoreHorizontal className="size-4" aria-hidden="true" /> Actions
+              </Button>
+            ) : (
+              <IconActionButton
+                compact={compact}
+                label="More actions"
+                hasPopup
+                expanded={open}
+                controls={menuId}
+                onClick={toggleOverflow}
+              >
+                <MoreHorizontal className="size-3.5" aria-hidden="true" />
+              </IconActionButton>
+            )}
           </span>
           {menu}
         </>

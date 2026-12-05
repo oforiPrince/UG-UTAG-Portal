@@ -41,14 +41,16 @@ async def gallery_data(
     items: list[GalleryItem],
     media_names: dict[UUID, str] | None = None,
 ) -> dict[str, Any]:
+    assets: dict[UUID, MediaAsset] = {}
     if media_names is None:
         asset_ids = {item.media_asset_id for item in items}
-        media_names = {
-            asset.id: asset.original_filename
+        assets = {
+            asset.id: asset
             for asset in (
                 await db.scalars(select(MediaAsset).where(MediaAsset.id.in_(asset_ids)))
             ).all()
         }
+        media_names = {asset.id: asset.original_filename for asset in assets.values()}
     return {
         "id": gallery.id,
         "slug": gallery.slug,
@@ -68,6 +70,15 @@ async def gallery_data(
                 "position": item.position,
                 "caption": item.caption,
                 "allow_download": item.allow_download,
+                **(
+                    {
+                        "alt_text": asset.alt_text,
+                        "credit": asset.credit,
+                        "publishing_visible": asset.status == "ready" and not asset.is_private,
+                    }
+                    if (asset := assets.get(item.media_asset_id)) is not None
+                    else {}
+                ),
             }
             for item in items
         ],

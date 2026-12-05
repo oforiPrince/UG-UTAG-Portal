@@ -38,7 +38,7 @@ const RealtimeContext = createContext<RealtimeContextValue>({
 });
 
 const topicKeys: Record<string, string[]> = {
-  members: ["members", "dashboard", "analytics"],
+  members: ["members", "dashboard"],
   organization: ["organization", "members"],
   content: ["content", "dashboard"],
   events: ["events", "dashboard"],

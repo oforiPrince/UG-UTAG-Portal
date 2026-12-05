@@ -41,6 +41,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 
+import { DashboardPageHeading } from "@/components/dashboard/dashboard-page-heading";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -1115,28 +1116,26 @@ export function ChatClient({ initialInvite = "" }: { initialInvite?: string }) {
   }
 
   return (
-    <div className="grid gap-4">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-        <div className="flex items-center gap-2 text-sm text-muted">
-          <span
-            className={`size-2 rounded-full ${
-              realtime.state === "live"
-                ? "bg-emerald-500"
-                : realtime.state === "connecting"
-                  ? "animate-pulse bg-gold"
-                  : "bg-muted/50"
-            }`}
-          />
-          {realtime.state === "live"
-            ? "Messages update live"
-            : realtime.state === "connecting"
-              ? "Connecting to live updates…"
-              : "Offline — messages will sync when reconnected"}
-        </div>
-        <Button onClick={() => setCreating(true)}>
-          <MessageSquarePlus className="size-4" /> New conversation
-        </Button>
-      </div>
+    <div className="grid min-w-0 gap-4">
+      <DashboardPageHeading
+        icon={MessageSquarePlus}
+        actions={
+          <Button className="rounded-xl" onClick={() => setCreating(true)}>
+            <MessageSquarePlus aria-hidden="true" className="size-4" /> New conversation
+          </Button>
+        }
+      >
+        Chat
+      </DashboardPageHeading>
+
+      {realtime.state !== "live" && (
+        <p className="flex items-center gap-2 rounded-xl border border-line bg-paper px-4 py-2.5 text-sm text-muted" role="status">
+          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-amber-500" />
+          {realtime.state === "connecting"
+            ? "Connecting to live updates…"
+            : "Offline — messages will sync when reconnected"}
+        </p>
+      )}
 
       {inviteToken ? (
         <div className="flex flex-col justify-between gap-4 rounded-2xl border border-coral/20 bg-coral/5 p-5 sm:flex-row sm:items-center">
@@ -1177,31 +1176,23 @@ export function ChatClient({ initialInvite = "" }: { initialInvite?: string }) {
         </div>
       ) : null}
 
-      <Card className="grid h-[calc(100dvh-11rem)] min-h-[38rem] max-h-[56rem] overflow-hidden lg:grid-cols-[20rem_1fr]">
+      <Card className="grid h-[calc(100dvh-15rem)] min-h-[26rem] max-h-[56rem] overflow-hidden lg:h-[calc(100dvh-12rem)] lg:min-h-[36rem] lg:grid-cols-[minmax(14rem,18rem)_minmax(0,1fr)]">
         <aside
-          className={`${activeExists ? "hidden lg:block" : "block"} min-h-0 border-r border-line`}
+          className={`${activeExists ? "hidden lg:flex" : "flex"} min-h-0 min-w-0 flex-col border-line bg-panel/45 lg:border-r`}
         >
           <div className="flex items-center gap-2 border-b border-line p-3">
-            <label className="flex min-h-10 flex-1 items-center gap-2 rounded-xl bg-ink/5 px-3">
+            <label className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-paper px-3">
               <Search className="size-4 text-muted" />
               <span className="sr-only">Find a conversation</span>
               <input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                className="w-full bg-transparent text-xs outline-none"
+                className="w-full min-w-0 bg-transparent text-sm outline-none"
                 placeholder="Find a conversation"
               />
             </label>
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label="New conversation"
-              onClick={() => setCreating(true)}
-            >
-              <MessageSquarePlus className="size-4" />
-            </Button>
           </div>
-          <div className="scrollbar-subtle h-[calc(100%-4.1rem)] divide-y divide-line overflow-y-auto">
+          <div className="scrollbar-subtle min-h-0 flex-1 divide-y divide-line overflow-y-auto">
             {conversations.isLoading ? (
               <div className="grid place-items-center gap-3 p-12 text-center">
                 <LoaderCircle className="size-5 animate-spin text-muted" />
@@ -1236,7 +1227,7 @@ export function ChatClient({ initialInvite = "" }: { initialInvite?: string }) {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5">
-                    <b className="block min-w-0 flex-1 truncate text-xs">
+                    <b className="block min-w-0 flex-1 truncate text-sm font-semibold">
                       {item.display_title}
                     </b>
                     {item.is_muted ? (
@@ -1326,14 +1317,14 @@ export function ChatClient({ initialInvite = "" }: { initialInvite?: string }) {
                     {selected.is_muted ? " · Muted" : ""}
                   </small>
                 </div>
-                <label className="hidden min-h-9 w-44 items-center gap-2 rounded-xl bg-ink/5 px-3 md:flex">
+                <label className="hidden min-h-9 w-52 items-center gap-2 rounded-xl bg-ink/5 px-3 md:flex">
                   <Search className="size-3.5 text-muted" />
                   <span className="sr-only">Search loaded messages</span>
                   <input
                     value={messageSearch}
                     onChange={(event) => setMessageSearch(event.target.value)}
                     className="min-w-0 flex-1 bg-transparent text-[.68rem] outline-none"
-                    placeholder="Search messages"
+                    placeholder="Search loaded messages"
                   />
                   {messageSearch ? (
                     <button

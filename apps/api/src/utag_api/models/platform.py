@@ -125,6 +125,15 @@ class SiteSetting(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     is_public: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
+class EmailConfiguration(Base):
+    __tablename__ = "email_configuration"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    sender_email: Mapped[str] = mapped_column(String(254))
+    sender_name: Mapped[str] = mapped_column(String(120))
+    credentials_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+
+
 class MigrationDisposition(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "migration_dispositions"
     __table_args__ = (

@@ -1,9 +1,17 @@
+import json
+from datetime import UTC, date, datetime, time
+from email.headerregistry import Address
+from email.message import EmailMessage
+from email.utils import parseaddr
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import or_, select
+from sqlalchemy.dialects.postgresql import insert
 
+from utag_api.config import Settings, get_settings
 from utag_api.database import new_id
 from utag_api.dependencies import (
     DbSession,
@@ -13,8 +21,18 @@ from utag_api.dependencies import (
     require_permissions,
 )
 from utag_api.errors import ApiError
-from utag_api.models import AuditEvent, BackgroundJob, FeatureFlag, MediaAsset, SiteSetting, User
-from utag_api.schemas.common import MessageResponse, Page
+from utag_api.models import (
+    AuditEvent,
+    BackgroundJob,
+    EmailConfiguration,
+    FeatureFlag,
+    MediaAsset,
+    SiteSetting,
+    User,
+)
+from utag_api.rate_limit import enforce_rate_limit
+from utag_api.schemas.common import IntegrationConfigurationStatus, MessageResponse, Page
+from utag_api.schemas.delivery import EmailConfigurationUpdate, EmailConfigurationView
 from utag_api.schemas.domain import (
     CarouselSlideCreate,
     CarouselSlideUpdate,
@@ -22,8 +40,17 @@ from utag_api.schemas.domain import (
     FeatureFlagUpdate,
     SiteSettingUpdate,
 )
+from utag_api.security import encrypt_text
 from utag_api.services.content import sanitize_html
 from utag_api.services.deletion import commit_permanent_delete
+from utag_api.services.delivery import (
+    EMAIL_CONFIGURATION_ID,
+    email_delivery_enabled,
+    load_email_settings,
+    public_capabilities,
+    require_email_delivery,
+    send_smtp_message,
+)
 from utag_api.services.events import record_change
 from utag_api.services.query import apply_sort, paginate
 
@@ -275,12 +302,166 @@ async def update_setting(
     return {"key": item.key, "value": item.value, "is_public": item.is_public}
 
 
+@router.get("/integrations/status", response_model=IntegrationConfigurationStatus)
+async def integration_status(
+    db: DbSession,
+    principal: Annotated[Principal, Depends(require_permissions("settings.manage"))],
+) -> IntegrationConfigurationStatus:
+    config = get_settings()
+    return IntegrationConfigurationStatus(
+        **public_capabilities(await load_email_settings(db, config)),
+        google_drive=config.google_drive_configured,
+    )
+
+
+def require_email_administrator(principal: Principal) -> None:
+    if "administrator" not in principal.roles:
+        raise ApiError(403, "email_admin_required", "An administrator must manage email delivery.")
+
+
+def require_secure_smtp_relay(settings: Settings) -> None:
+    if not settings.smtp_host or not settings.smtp_use_tls:
+        raise ApiError(
+            409,
+            "smtp_relay_unavailable",
+            "Configure an SMTP relay with STARTTLS in the deployment first.",
+        )
+
+
+def email_configuration_view(
+    settings: Settings, principal: Principal
+) -> EmailConfigurationView:
+    sender_name, sender_email = parseaddr(settings.smtp_from_email)
+    return EmailConfigurationView(
+        sender_email=sender_email,
+        sender_name=sender_name,
+        relay_host=settings.smtp_host,
+        relay_port=settings.smtp_port,
+        relay_ready=bool(settings.smtp_host and settings.smtp_use_tls),
+        configured=email_delivery_enabled(settings),
+        test_recipient=principal.user.email if principal.user.email_verified else None,
+    )
+
+
+@router.get("/integrations/email", response_model=EmailConfigurationView)
+async def get_email_configuration(
+    db: DbSession,
+    principal: Annotated[Principal, Depends(require_permissions("settings.manage"))],
+) -> EmailConfigurationView:
+    require_email_administrator(principal)
+    return email_configuration_view(await load_email_settings(db, get_settings()), principal)
+
+
+@router.put("/integrations/email", response_model=EmailConfigurationView)
+async def update_email_configuration(
+    payload: EmailConfigurationUpdate,
+    request: Request,
+    db: DbSession,
+    principal: Annotated[Principal, Depends(require_mutation_permissions("settings.manage"))],
+) -> EmailConfigurationView:
+    require_email_administrator(principal)
+    deployment = get_settings()
+    require_secure_smtp_relay(deployment)
+    try:
+        Address(payload.sender_name, addr_spec=str(payload.sender_email))
+    except ValueError:
+        raise ApiError(
+            422, "invalid_email_sender", "Enter a valid sender name and email."
+        ) from None
+
+    changes: dict[str, object] = {
+        "sender_email": str(payload.sender_email),
+        "sender_name": payload.sender_name,
+    }
+    if payload.username is not None and payload.password is not None:
+        username = payload.username.get_secret_value().strip()
+        password = payload.password.get_secret_value()
+        if not username or not password.strip():
+            raise ApiError(
+                422, "invalid_smtp_credentials", "Enter both an SMTP username and password."
+            )
+        changes["credentials_encrypted"] = encrypt_text(json.dumps([username, password]))
+    elif (
+        payload.username is not None
+        or payload.password is not None
+        or not email_delivery_enabled(await load_email_settings(db, deployment))
+    ):
+        raise ApiError(
+            422, "smtp_credentials_required", "Enter both an SMTP username and password."
+        )
+
+    await db.execute(
+        insert(EmailConfiguration)
+        .values(id=EMAIL_CONFIGURATION_ID, **changes)
+        .on_conflict_do_update(index_elements=[EmailConfiguration.id], set_=changes)
+    )
+    record_change(
+        db,
+        context=event_context(request, principal),
+        action="integration.email.updated",
+        resource_type="email_configuration",
+        resource_id=EMAIL_CONFIGURATION_ID,
+        topic="settings",
+        payload={},
+    )
+    await db.commit()
+    return email_configuration_view(await load_email_settings(db, deployment), principal)
+
+
+@router.post("/integrations/email/test", response_model=MessageResponse)
+async def test_email_delivery(
+    request: Request,
+    db: DbSession,
+    principal: Annotated[Principal, Depends(require_mutation_permissions("settings.manage"))],
+) -> MessageResponse:
+    require_email_administrator(principal)
+    if not principal.user.email_verified:
+        raise ApiError(
+            409, "test_email_unverified", "Verify your account email before sending a test."
+        )
+    settings = await load_email_settings(db, get_settings())
+    require_secure_smtp_relay(settings)
+    require_email_delivery(settings)
+    await enforce_rate_limit(
+        "integration-email-test", str(principal.user.id), limit=5, period_seconds=300
+    )
+    message = EmailMessage()
+    message["To"] = principal.user.email
+    message["Subject"] = "UG UTAG Portal test email"
+    message.set_content("Your SMTP relay accepted a test email from the UG UTAG Portal.")
+    try:
+        await run_in_threadpool(send_smtp_message, message, settings, timeout=8)
+    except (OSError, ValueError):
+        raise ApiError(
+            502,
+            "test_email_failed",
+            "The SMTP relay could not send the test email. Check your settings.",
+        ) from None
+    record_change(
+        db,
+        context=event_context(request, principal),
+        action="integration.email.test_sent",
+        resource_type="email_configuration",
+        resource_id=EMAIL_CONFIGURATION_ID,
+        topic="settings",
+        payload={},
+    )
+    await db.commit()
+    return MessageResponse(message="The SMTP relay accepted the test email.")
+
+
 @router.get("/feature-flags")
 async def feature_flags(
     db: DbSession,
     principal: Annotated[Principal, Depends(require_permissions("settings.manage"))],
 ) -> list[dict[str, Any]]:
-    rows = (await db.scalars(select(FeatureFlag).order_by(FeatureFlag.key))).all()
+    rows = (
+        await db.scalars(
+            select(FeatureFlag)
+            .where(FeatureFlag.key != "association-pulse")
+            .order_by(FeatureFlag.key)
+        )
+    ).all()
     return [
         {
             "id": row.id,
@@ -328,6 +509,11 @@ async def audit_log(
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 50,
     action: str | None = None,
+    outcome: Annotated[
+        list[Annotated[str, Query(max_length=30)]] | None, Query(max_length=10)
+    ] = None,
+    occurred_from: date | None = None,
+    occurred_through: date | None = None,
     q: str | None = None,
     sort_by: str | None = None,
     sort_dir: Annotated[str, Query(pattern="^(asc|desc)$")] = "desc",
@@ -335,6 +521,17 @@ async def audit_log(
     statement = select(AuditEvent)
     if action:
         statement = statement.where(AuditEvent.action == action)
+    outcomes = [value for value in outcome or [] if value]
+    if outcomes:
+        statement = statement.where(AuditEvent.outcome.in_(outcomes))
+    if occurred_from is not None:
+        statement = statement.where(
+            AuditEvent.created_at >= datetime.combine(occurred_from, time.min, tzinfo=UTC)
+        )
+    if occurred_through is not None:
+        statement = statement.where(
+            AuditEvent.created_at <= datetime.combine(occurred_through, time.max, tzinfo=UTC)
+        )
     if q and q.strip():
         pattern = f"%{q.strip()}%"
         statement = statement.where(

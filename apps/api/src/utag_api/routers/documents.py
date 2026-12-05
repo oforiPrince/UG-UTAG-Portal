@@ -1,3 +1,4 @@
+from datetime import date
 from math import ceil
 from typing import Annotated
 from uuid import UUID
@@ -140,19 +141,37 @@ async def list_documents(
     principal: Annotated[Principal, Depends(require_permissions("documents.view"))],
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 25,
-    category: str | None = None,
-    status: str | None = None,
+    category: Annotated[list[str] | None, Query(max_length=10)] = None,
+    status: Annotated[list[str] | None, Query(max_length=10)] = None,
+    legal_hold: bool | None = None,
+    dated_from: date | None = None,
+    dated_through: date | None = None,
     q: str | None = None,
     sort_by: str | None = None,
     sort_dir: Annotated[str, Query(pattern="^(asc|desc)$")] = "asc",
 ) -> Page[DocumentView]:
     statement = select(Document)
-    if status:
-        statement = statement.where(Document.status == status)
+    statuses = [value for value in status or [] if value]
+    categories = [value for value in category or [] if value]
+    if statuses:
+        statement = statement.where(Document.status.in_(statuses))
     else:
         statement = statement.where(Document.status != "archived")
-    if category:
-        statement = statement.where(Document.category == category)
+    if categories:
+        statement = statement.where(Document.category.in_(categories))
+    if legal_hold is not None:
+        if "documents.manage" not in principal.permissions:
+            raise ApiError(
+                403,
+                "permission_denied",
+                "You do not have permission to perform this action",
+                details={"missing": ["documents.manage"]},
+            )
+        statement = statement.where(Document.legal_hold.is_(legal_hold))
+    if dated_from is not None:
+        statement = statement.where(Document.document_date >= dated_from)
+    if dated_through is not None:
+        statement = statement.where(Document.document_date <= dated_through)
     if q:
         statement = statement.where(Document.title.ilike(f"%{q.strip()}%"))
     statement = apply_sort(

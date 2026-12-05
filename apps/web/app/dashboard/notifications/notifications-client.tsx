@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import {
+  ArrowLeft,
   Bell,
   Check,
   CheckCheck,
@@ -14,14 +15,19 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useDeferredValue, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { NotificationMessageBody } from "@/components/dashboard/notification-message-body";
 import { RichTextEditor } from "@/components/dashboard/rich-text-editor";
+import { DashboardPageHeading } from "@/components/dashboard/dashboard-page-heading";
+import { DashboardLoading } from "@/components/dashboard/dashboard-status";
+import { DashboardPagination } from "@/components/dashboard/dashboard-pagination";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { api } from "@/lib/api";
+import { api, PortalApiError } from "@/lib/api";
 import { humanize } from "@/lib/utils";
 
 type Notice = {
@@ -34,32 +40,43 @@ type Notice = {
   read_at: string | null;
   created_at: string;
 };
-type Member = { id: string; full_name: string; email: string; status: string };
+type AlertRecipient = { id: string; full_name: string };
 type User = { permissions: string[] };
-type Page<T> = { items: T[] };
+type Page<T> = { items: T[]; pages: number };
 
 function SendDirectAlertDialog({ close }: { close: () => void }) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
+  const term = search.trim();
+  const deferredSearch = useDeferredValue(term);
+  const searchReady = term.length >= 2 && term === deferredSearch;
+  const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<string[]>([]);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [priority, setPriority] = useState("normal");
   const [deepLink, setDeepLink] = useState("");
-  const members = useQuery({
-    queryKey: ["members", "notification-recipients"],
-    queryFn: () =>
-      api<Page<Member>>("/api/v1/members?page_size=100&status=active"),
+  const recipients = useQuery({
+    queryKey: ["notification-recipients", deferredSearch, page],
+    queryFn: () => {
+      const params = new URLSearchParams({
+        q: deferredSearch,
+        page: String(page),
+      });
+      return api<Page<AlertRecipient>>(
+        `/api/v1/notifications/recipients?${params}`,
+      );
+    },
+    enabled: searchReady,
   });
-  const visible = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    return (members.data?.items ?? []).filter(
-      (member) =>
-        !needle ||
-        member.full_name.toLowerCase().includes(needle) ||
-        member.email.toLowerCase().includes(needle),
-    );
-  }, [members.data?.items, search]);
+  const visible = searchReady ? (recipients.data?.items ?? []) : [];
+  const allVisibleSelected =
+    visible.length > 0 &&
+    visible.every((recipient) => selected.includes(recipient.id));
+  const lookupDenied =
+    recipients.error instanceof PortalApiError &&
+    recipients.error.status === 403;
+  const canSend = selected.length > 0 && !lookupDenied;
   const send = useMutation({
     mutationFn: () =>
       api("/api/v1/notifications/send", {
@@ -131,300 +148,443 @@ function SendDirectAlertDialog({ close }: { close: () => void }) {
             <X className="size-5" />
           </Button>
         </div>
-        <form
-          className="mt-8 grid gap-5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!body.trim()) {
-              toast.error("Write an alert message before sending.");
-              return;
-            }
-            send.mutate();
-          }}
-        >
-          <label className="grid gap-2 text-xs font-bold">
-            Title
-            <input
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              required
-              placeholder="Enter the alert title"
-              className="min-h-15 rounded-xl border border-line bg-panel px-5 text-base font-semibold outline-none focus:border-ink/25"
-            />
-          </label>
-          <div className="grid gap-2 text-xs font-bold">
-            <label
-              id="notification-message-label"
-              htmlFor="notification-message"
-            >
-              Message <span className="text-coral">*</span>
-            </label>
-            <RichTextEditor
-              id="notification-message"
-              labelledBy="notification-message-label"
-              value={body}
-              onChange={setBody}
-              required
-              placeholder="Write the notification message…"
-            />
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
+        {lookupDenied ? (
+          <p
+            role="status"
+            className="mt-6 rounded-xl border border-line bg-panel p-4 text-sm text-muted"
+          >
+            Your account no longer has permission to search for alert
+            recipients.
+          </p>
+        ) : (
+          <form
+            className="mt-8 grid gap-5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!canSend || send.isPending) return;
+              if (!body.trim()) {
+                toast.error("Write an alert message before sending.");
+                return;
+              }
+              send.mutate();
+            }}
+          >
             <label className="grid gap-2 text-xs font-bold">
-              Priority
-              <select
-                value={priority}
-                onChange={(event) => setPriority(event.target.value)}
-                className="min-h-11 rounded-xl border border-line bg-panel px-4 text-sm font-normal outline-none"
-              >
-                {["low", "normal", "high", "urgent"].map((item) => (
-                  <option key={item} value={item}>
-                    {humanize(item)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="grid gap-2 text-xs font-bold">
-              Dashboard link
+              Title
               <input
-                value={deepLink}
-                onChange={(event) => setDeepLink(event.target.value)}
-                placeholder="/dashboard/events"
-                className="min-h-11 rounded-xl border border-line bg-panel px-4 text-sm font-normal outline-none"
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                required
+                placeholder="Enter the alert title"
+                className="min-h-15 rounded-xl border border-line bg-panel px-5 text-base font-semibold outline-none focus:border-ink/25"
               />
             </label>
-          </div>
-
-          <section>
-            <div className="flex items-center justify-between">
-              <h4 className="text-sm font-black">Recipients</h4>
-              <button
-                type="button"
-                className="text-xs font-bold text-coral"
-                onClick={() =>
-                  setSelected((current) =>
-                    visible.every((member) => current.includes(member.id))
-                      ? current.filter(
-                          (id) => !visible.some((member) => member.id === id),
-                        )
-                      : [
-                          ...new Set([
-                            ...current,
-                            ...visible.map((member) => member.id),
-                          ]),
-                        ],
-                  )
-                }
+            <div className="grid gap-2 text-xs font-bold">
+              <label
+                id="notification-message-label"
+                htmlFor="notification-message"
               >
-                Select visible
-              </button>
+                Message <span className="text-coral">*</span>
+              </label>
+              <RichTextEditor
+                id="notification-message"
+                labelledBy="notification-message-label"
+                value={body}
+                onChange={setBody}
+                required
+                placeholder="Write the notification message…"
+              />
             </div>
-            <label className="mt-3 flex min-h-11 items-center gap-3 rounded-xl border border-line bg-panel px-3">
-              <Search className="size-4 text-muted" />
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search active members"
-                className="w-full bg-transparent text-sm outline-none"
-              />
-            </label>
-            <div className="mt-3 max-h-64 divide-y divide-line overflow-y-auto rounded-xl border border-line">
-              {visible.map((member) => (
-                <button
-                  key={member.id}
-                  type="button"
-                  onClick={() => toggle(member.id)}
-                  className="flex w-full items-center gap-3 p-3 text-left hover:bg-ink/[.025]"
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="grid gap-2 text-xs font-bold">
+                Priority
+                <select
+                  value={priority}
+                  onChange={(event) => setPriority(event.target.value)}
+                  className="min-h-11 rounded-xl border border-line bg-panel px-4 text-sm font-normal outline-none"
                 >
-                  <span className="min-w-0 flex-1">
-                    <b className="block truncate text-xs">{member.full_name}</b>
-                    <small className="text-[.58rem] text-muted">
-                      {member.email}
-                    </small>
-                  </span>
-                  <span
-                    className={`grid size-6 place-items-center rounded-full border ${selected.includes(member.id) ? "border-sky bg-sky text-white" : "border-line"}`}
-                  >
-                    {selected.includes(member.id) ? (
-                      <Check className="size-3.5" />
-                    ) : null}
-                  </span>
-                </button>
-              ))}
+                  {["low", "normal", "high", "urgent"].map((item) => (
+                    <option key={item} value={item}>
+                      {humanize(item)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="grid gap-2 text-xs font-bold">
+                Dashboard link
+                <input
+                  value={deepLink}
+                  onChange={(event) => setDeepLink(event.target.value)}
+                  placeholder="/dashboard/events"
+                  className="min-h-11 rounded-xl border border-line bg-panel px-4 text-sm font-normal outline-none"
+                />
+              </label>
             </div>
-          </section>
-          <div className="flex items-center justify-between border-t border-line pt-5">
-            <span className="text-xs text-muted">
-              {selected.length} selected
-            </span>
-            <Button disabled={send.isPending || selected.length === 0}>
-              {send.isPending ? (
-                <LoaderCircle className="size-4 animate-spin" />
-              ) : (
-                <Send className="size-4" />
-              )}
-              Send direct alert
-            </Button>
-          </div>
-        </form>
+
+            <section>
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-black">Recipients</h4>
+                <button
+                  type="button"
+                  disabled={visible.length === 0}
+                  className="text-xs font-bold text-coral disabled:opacity-50"
+                  onClick={() =>
+                    setSelected((current) =>
+                      visible.every((member) => current.includes(member.id))
+                        ? current.filter(
+                            (id) => !visible.some((member) => member.id === id),
+                          )
+                        : [
+                            ...new Set([
+                              ...current,
+                              ...visible.map((member) => member.id),
+                            ]),
+                          ],
+                    )
+                  }
+                >
+                  {allVisibleSelected ? "Deselect visible" : "Select visible"}
+                </button>
+              </div>
+              <label className="mt-3 flex min-h-11 items-center gap-3 rounded-xl border border-line bg-panel px-3">
+                <Search className="size-4 text-muted" />
+                <input
+                  value={search}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    setPage(1);
+                  }}
+                  aria-label="Search active members"
+                  placeholder="Name or exact email"
+                  maxLength={320}
+                  className="w-full bg-transparent text-sm outline-none"
+                />
+              </label>
+              <div className="mt-3 max-h-64 divide-y divide-line overflow-y-auto rounded-xl border border-line">
+                {term.length < 2 ? (
+                  <p className="p-3 text-sm text-muted">
+                    Enter at least two characters to find active recipients.
+                  </p>
+                ) : !searchReady || recipients.isPending ? (
+                  <p role="status" className="p-3 text-sm text-muted">
+                    Loading recipients…
+                  </p>
+                ) : recipients.isError ? (
+                  <div
+                    role="status"
+                    className="grid justify-items-start gap-2 p-3 text-sm"
+                  >
+                    <p>Recipients could not be loaded.</p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void recipients.refetch()}
+                      disabled={recipients.isFetching}
+                    >
+                      Retry
+                    </Button>
+                  </div>
+                ) : visible.length === 0 ? (
+                  <p role="status" className="p-3 text-sm text-muted">
+                    {page > 1
+                      ? "There are no recipients on this page."
+                      : "No active members match your search."}
+                  </p>
+                ) : (
+                  visible.map((member) => (
+                    <button
+                      key={member.id}
+                      type="button"
+                      onClick={() => toggle(member.id)}
+                      aria-pressed={selected.includes(member.id)}
+                      className="flex w-full items-center gap-3 p-3 text-left hover:bg-ink/[.025]"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <b className="block truncate text-xs">
+                          {member.full_name}
+                        </b>
+                      </span>
+                      <span
+                        className={`grid size-6 place-items-center rounded-full border ${selected.includes(member.id) ? "border-sky bg-sky text-white" : "border-line"}`}
+                      >
+                        {selected.includes(member.id) ? (
+                          <Check className="size-3.5" />
+                        ) : null}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+              {searchReady &&
+                (page > 1 || (recipients.data?.pages ?? 1) > 1) && (
+                  <div className="mt-3">
+                    <DashboardPagination
+                      page={page}
+                      pages={recipients.data?.pages ?? page}
+                      onPage={setPage}
+                      label="Recipient pages"
+                    />
+                  </div>
+                )}
+            </section>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
+              <span className="text-xs text-muted">
+                {selected.length} selected
+              </span>
+              <Button disabled={send.isPending || !canSend}>
+                {send.isPending ? (
+                  <LoaderCircle className="size-4 animate-spin" />
+                ) : (
+                  <Send className="size-4" />
+                )}
+                Send direct alert
+              </Button>
+            </div>
+          </form>
+        )}
       </section>
     </div>
   );
 }
 
+function notificationCategory(category: string) {
+  if (category === "announcement") return "Official announcement";
+  if (category === "direct") return "Direct alert";
+  return humanize(category);
+}
+
+function messageExcerpt(html: string) {
+  if (typeof document === "undefined") return "";
+  const template = document.createElement("template");
+  template.innerHTML = html.replace(/<\/(?:p|li|blockquote)>|<br\s*\/?>/gi, "$& ");
+  return (template.content.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 220);
+}
+
 export function NotificationsClient() {
   const queryClient = useQueryClient();
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const unreadOnly = searchParams.get("view") === "unread";
   const [sending, setSending] = useState(false);
+  const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState<Notice>();
   const [deleteTarget, setDeleteTarget] = useState<Notice>();
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const listHeading = useRef<HTMLHeadingElement>(null);
+  const detailHeading = useRef<HTMLHeadingElement>(null);
+
   const user = useQuery({
     queryKey: ["auth", "me"],
     queryFn: () => api<User>("/api/v1/auth/me"),
   });
   const query = useQuery({
-    queryKey: ["notifications", "list"],
-    queryFn: () => api<Page<Notice>>("/api/v1/notifications?page_size=100"),
+    queryKey: ["notifications", "list", page, unreadOnly],
+    queryFn: () =>
+      api<Page<Notice>>(`/api/v1/notifications?page=${page}&page_size=30${unreadOnly ? "&unread_only=true" : ""}`),
   });
+
+  function markSelectedRead(id?: string) {
+    setSelected((current) => current && (!id || current.id === id)
+      ? { ...current, read_at: current.read_at ?? new Date().toISOString() }
+      : current);
+  }
+
   const read = useMutation({
     mutationFn: (id: string) =>
       api(`/api/v1/notifications/${id}/read`, { method: "POST" }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+    onSuccess: async (_, id) => {
+      markSelectedRead(id);
+      await queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    },
+    onError: () => toast.error("Could not mark the notification as read."),
   });
   const deleteNotification = useMutation({
     mutationFn: (id: string) =>
       api(`/api/v1/notifications/${id}/permanent`, { method: "DELETE" }),
-    onSuccess: async () => {
+    onSuccess: async (_, id) => {
+      setSelected((current) => current?.id === id ? undefined : current);
+      setDeleteTarget(undefined);
       await queryClient.invalidateQueries({ queryKey: ["notifications"] });
       toast.success("Notification deleted permanently");
     },
+    onError: () => toast.error("Could not delete the notification."),
   });
   const readAll = useMutation({
     mutationFn: () => api("/api/v1/notifications/read-all", { method: "POST" }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+    onSuccess: async () => {
+      markSelectedRead();
+      setPage(1);
+      await queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    },
+    onError: () => toast.error("Could not mark notifications as read."),
   });
 
+  const selectedId = selected?.id;
+  useLayoutEffect(() => {
+    if (selectedId) {
+      if (window.matchMedia?.("(width < 64rem)").matches) {
+        detailHeading.current?.scrollIntoView?.({ block: "start" });
+      }
+      detailHeading.current?.focus({ preventScroll: true });
+    } else if (opener.current) {
+      const trigger = opener.current;
+      opener.current = null;
+      (trigger.isConnected ? trigger : listHeading.current)?.focus();
+    }
+  }, [selectedId]);
+
+  function changeView(unread: boolean) {
+    if (unread === unreadOnly) return;
+    const params = new URLSearchParams(searchParams.toString());
+    if (unread) params.set("view", "unread");
+    else params.delete("view");
+    const search = params.toString();
+    setPage(1);
+    setSelected(undefined);
+    router.replace(search ? `${pathname}?${search}` : pathname, { scroll: false });
+  }
+
+  const link = selected?.deep_link;
+  const related = link?.startsWith("/") && !link.startsWith("//") && !link.includes("\\") ? link : null;
+  const items = query.data?.items ?? [];
+
   return (
-    <div className="grid gap-4">
-      <div className="flex flex-wrap justify-end gap-2">
-        {user.data?.permissions.includes("notifications.manage") ? (
-          <Button onClick={() => setSending(true)}>
-            <Send className="size-4" /> Send direct alert
+    <div className="grid min-w-0 gap-4">
+      <DashboardPageHeading
+        icon={Bell}
+        actions={user.data?.permissions.includes("notifications.manage") && (
+          <Button variant="outline" onClick={() => setSending(true)}>
+            <Send aria-hidden="true" className="size-4" /> Send direct alert
           </Button>
-        ) : null}
-        <Button variant="outline" onClick={() => query.refetch()}>
-          <RefreshCw className="size-4" /> Refresh
-        </Button>
-        <Button
-          variant="outline"
-          onClick={() => readAll.mutate()}
-          disabled={readAll.isPending}
-        >
-          <CheckCheck className="size-4" /> Mark all read
-        </Button>
-      </div>
-      <Card className="overflow-hidden">
-        {query.isLoading ? (
-          <div className="grid gap-3 p-5" aria-label="Loading notifications">
-            {Array.from({ length: 4 }).map((_, index) => (
-              <div
-                key={index}
-                className="h-20 animate-pulse rounded-xl bg-ink/5"
-              />
-            ))}
-          </div>
-        ) : query.error ? (
-          <div className="grid place-items-center px-6 py-16 text-center">
-            <span className="grid size-12 place-items-center rounded-2xl bg-ink/5 text-muted">
-              <Bell className="size-5" />
-            </span>
-            <p className="mt-4 text-lg font-black">Inbox could not be loaded</p>
-            <p className="mt-2 max-w-md text-sm leading-6 text-muted">
-              Check your connection, then try again.
-            </p>
-            <Button className="mt-5" onClick={() => query.refetch()}>
-              <RefreshCw className="size-4" /> Try again
-            </Button>
-          </div>
-        ) : (
-          <div className="divide-y divide-line">
-            {query.data?.items.map((item) => (
-              <article
-                key={item.id}
-                className={`grid grid-cols-[auto_1fr_auto] gap-4 p-5 transition hover:bg-ink/[.025] ${item.read_at ? "opacity-70" : ""}`}
-              >
-                <button
-                  onClick={() => !item.read_at && read.mutate(item.id)}
-                  className={`grid size-10 place-items-center rounded-xl ${item.read_at ? "bg-ink/5" : "bg-coral/10 text-coral"}`}
-                  aria-label={
-                    item.read_at
-                      ? "Notification read"
-                      : "Mark notification as read"
-                  }
-                >
-                  <Bell className="size-4" />
-                </button>
-                <div>
-                  <span className="flex items-center gap-2">
-                    <b className="text-sm">{item.title}</b>
-                    {!item.read_at ? (
-                      <span className="size-1.5 rounded-full bg-coral" />
-                    ) : null}
-                  </span>
-                  <div
-                    className="mt-1 text-xs leading-6 text-muted [&_a]:font-bold [&_a]:text-coral [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-gold [&_blockquote]:pl-3 [&_li]:ml-4 [&_li]:list-disc [&_p+p]:mt-2"
-                    dangerouslySetInnerHTML={{ __html: item.body }}
-                  />
-                  <span className="mt-2 block text-[.58rem] font-bold text-muted">
-                    {item.category === "announcement"
-                      ? "Official announcement"
-                      : item.category === "direct"
-                        ? "Direct alert"
-                        : humanize(item.category)}{" "}
-                    · {humanize(item.priority)}
-                  </span>
-                  {item.deep_link?.startsWith("/") ? (
-                    <Link
-                      className="mt-2 inline-block text-xs font-bold text-coral"
-                      href={item.deep_link}
-                      onClick={() => !item.read_at && read.mutate(item.id)}
-                    >
-                      Open related item
-                    </Link>
-                  ) : null}
-                </div>
-                <div className="flex items-start gap-2">
-                  <span className="whitespace-nowrap text-[.58rem] text-muted">
-                    {formatDistanceToNow(new Date(item.created_at), {
-                      addSuffix: true,
-                    })}
-                  </span>
-                  <button
-                    className="p-1 text-muted hover:text-red-600 dark:hover:text-red-300"
-                    onClick={() => setDeleteTarget(item)}
-                    aria-label="Delete notification"
-                  >
-                    <Trash2 className="size-3.5" />
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
         )}
-        {!query.isLoading && !query.error && query.data?.items.length === 0 ? (
-          <div className="grid place-items-center px-6 py-16 text-center">
-            <span className="grid size-12 place-items-center rounded-2xl bg-ink/5 text-muted">
-              <Bell className="size-5" />
-            </span>
-            <p className="mt-4 text-lg font-black">You are all caught up</p>
-            <p className="mt-2 max-w-md text-sm leading-6 text-muted">
-              New notices will appear here when they are sent to you.
+      >
+        Notifications
+      </DashboardPageHeading>
+
+      <div className={`grid min-w-0 items-start gap-4 ${selected ? "lg:grid-cols-[minmax(17rem,0.85fr)_minmax(0,1.3fr)]" : ""}`}>
+        <section aria-label="Notification list" className={selected ? "hidden min-w-0 lg:grid lg:gap-3" : "grid min-w-0 gap-3"}>
+          <h2 ref={listHeading} tabIndex={-1} className="sr-only">Notification list</h2>
+          <Card className="overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2">
+              <div className="flex gap-1" role="group" aria-label="Notification views">
+                <Button size="sm" variant={unreadOnly ? "ghost" : "outline"} aria-pressed={!unreadOnly} onClick={() => changeView(false)}>All</Button>
+                <Button size="sm" variant={unreadOnly ? "outline" : "ghost"} aria-pressed={unreadOnly} onClick={() => changeView(true)}>Unread</Button>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                <Button size="sm" variant="ghost" onClick={() => readAll.mutate()} disabled={readAll.isPending}>
+                  <CheckCheck aria-hidden="true" className="size-4" /> Mark all read
+                </Button>
+                <Button size="sm" variant="ghost" aria-label="Refresh notifications" onClick={() => void query.refetch()} disabled={query.isFetching}>
+                  <RefreshCw aria-hidden="true" className="size-4" />
+                </Button>
+              </div>
+            </div>
+            {query.isLoading ? (
+              <DashboardLoading label="Loading notifications…" />
+            ) : query.error ? (
+              <div className="grid justify-items-center gap-3 px-5 py-9 text-center">
+                <p className="font-semibold">Inbox could not be loaded</p>
+                <Button size="sm" variant="outline" onClick={() => void query.refetch()}>Try again</Button>
+              </div>
+            ) : items.length ? (
+              <ul className="divide-y divide-line">
+                {items.map((item) => {
+                  const excerpt = messageExcerpt(item.body);
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        aria-pressed={item.id === selectedId}
+                        className={`grid w-full min-w-0 gap-1 px-4 py-3 text-left hover:bg-panel sm:px-5 ${item.id === selectedId ? "bg-coral/10" : ""}`}
+                        onClick={(event) => {
+                          opener.current = event.currentTarget;
+                          setSelected(item);
+                          if (!item.read_at && !(read.isPending && read.variables === item.id)) read.mutate(item.id);
+                        }}
+                      >
+                        <span className="flex min-w-0 items-baseline justify-between gap-3">
+                          <span className={`min-w-0 text-sm [overflow-wrap:anywhere] ${item.read_at ? "font-medium" : "font-bold"}`}>
+                            {!item.read_at && (
+                              <>
+                                <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-coral" />
+                                <span className="sr-only">Unread · </span>
+                              </>
+                            )}
+                            {item.title}
+                          </span>
+                          <span className="shrink-0 text-xs text-muted">
+                            {formatDistanceToNow(new Date(item.created_at), { addSuffix: true })}
+                          </span>
+                        </span>
+                        {excerpt && <span className="line-clamp-1 text-xs leading-5 text-muted [overflow-wrap:anywhere]">{excerpt}</span>}
+                        <span className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                          {notificationCategory(item.category)}
+                          {item.priority !== "normal" && <span className="rounded bg-gold/15 px-1.5 py-0.5 font-semibold text-ink">{humanize(item.priority)} priority</span>}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <div className="grid justify-items-center gap-2 px-5 py-10 text-center">
+                <Bell aria-hidden="true" className="size-6 text-muted" />
+                <p className="font-semibold">{page > 1 ? "No notices on this page" : unreadOnly ? "No unread notifications" : "No notifications yet"}</p>
+                {unreadOnly && page === 1 && (
+                  <Button size="sm" variant="ghost" onClick={() => changeView(false)}>View all notifications</Button>
+                )}
+              </div>
+            )}
+          </Card>
+
+          {(page > 1 || (query.data?.pages ?? 1) > 1) && (
+            <DashboardPagination
+              page={page}
+              pages={query.data?.pages ?? page}
+              onPage={setPage}
+              label="Notification pages"
+            />
+          )}
+        </section>
+
+        {selected && (
+          <section aria-label="Notification details" className="workspace-folio min-w-0 p-4 sm:p-5 lg:sticky lg:top-20">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <Button type="button" variant="ghost" size="sm" className="-ml-2 lg:hidden" onClick={() => setSelected(undefined)}>
+                <ArrowLeft aria-hidden="true" className="size-4" /> Back to notifications
+              </Button>
+              <Button type="button" variant="ghost" size="sm" className="ml-auto hidden lg:inline-flex" onClick={() => setSelected(undefined)}>
+                <X aria-hidden="true" className="size-4" /> Close details
+              </Button>
+            </div>
+            <h2 ref={detailHeading} tabIndex={-1} className="scroll-mt-20 text-lg font-semibold [overflow-wrap:anywhere]">{selected.title}</h2>
+            <p className="mt-1 text-xs text-muted">
+              {notificationCategory(selected.category)} · {humanize(selected.priority)} priority ·{" "}
+              {formatDistanceToNow(new Date(selected.created_at), { addSuffix: true })}
             </p>
-          </div>
-        ) : null}
-      </Card>
-      {sending ? (
+            <div className="mt-4 border-t border-line pt-3">
+              <NotificationMessageBody html={selected.body} />
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {related && <Button asChild size="sm" variant="outline"><Link href={related}>Open related item</Link></Button>}
+              {!selected.read_at && (
+                <Button size="sm" variant="ghost" disabled={read.isPending && read.variables === selected.id} onClick={() => read.mutate(selected.id)}>
+                  Mark notification as read
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" onClick={() => setDeleteTarget(selected)}>
+                <Trash2 aria-hidden="true" className="size-4" /> Delete notification
+              </Button>
+            </div>
+          </section>
+        )}
+      </div>
+
+      {sending && user.data?.permissions.includes("notifications.manage") && (
         <SendDirectAlertDialog close={() => setSending(false)} />
-      ) : null}
+      )}
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title="Delete this notification?"
@@ -433,12 +593,7 @@ export function NotificationsClient() {
         danger
         busy={deleteNotification.isPending}
         onCancel={() => setDeleteTarget(undefined)}
-        onConfirm={() => {
-          if (!deleteTarget) return;
-          deleteNotification.mutate(deleteTarget.id, {
-            onSuccess: () => setDeleteTarget(undefined),
-          });
-        }}
+        onConfirm={() => { if (deleteTarget) deleteNotification.mutate(deleteTarget.id); }}
       />
     </div>
   );

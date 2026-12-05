@@ -1,3 +1,4 @@
+import { executiveCsvExport, memberCsvExport, type DashboardCsvConfig } from "./dashboard-exports";
 import { formatPersonName } from "./utils";
 import { documentAudiencesForCategory } from "./workspace-options";
 import {
@@ -11,6 +12,7 @@ export type { WorkspaceDetailConfig, WorkspacePreviewKind };
 export type WorkspaceFieldType =
   | "text"
   | "email"
+  | "tel"
   | "url"
   | "date"
   | "time"
@@ -72,12 +74,15 @@ export type WorkspaceField = {
   selectedLabelFromRow?: (row: WorkspaceRow) => string | undefined;
   placeholder?: string;
   help?: string;
+  editHelp?: string;
   prominent?: boolean;
+  formSpan?: 2 | 5;
   media?: {
     accept: "image" | "document" | "any";
     multiple?: boolean;
     isPrivate?: boolean;
     aspect?: "portrait" | "landscape" | "square";
+    library?: "public" | "all";
     /** When true, each selected image can toggle public download permission. */
     downloadControl?: boolean;
   };
@@ -133,9 +138,23 @@ export type WorkspaceColumn = {
   subtitleKey?: string;
   /** Extra numeric fields composed into this cell after `key`. */
   metricKeys?: string[];
+  /** Record fields already represented by this derived column. */
+  representedKeys?: string[];
   align?: "start" | "end";
   /** Compact list dates. `date` omits time even when the value is a datetime. */
   dateStyle?: "date" | "datetime";
+};
+
+export type WorkspaceFilter = {
+  key: string;
+  label: string;
+  options?: readonly string[];
+  labels?: Record<string, string>;
+  input?: "date" | "organization";
+  multiple?: boolean;
+  /** Derive values or counts only when the API supplies the full collection. */
+  facet?: boolean;
+  permission?: string;
 };
 
 export type WorkspaceConfig = {
@@ -150,9 +169,8 @@ export type WorkspaceConfig = {
   layout?: "table" | "grid";
   /** Card preview aspect when layout is grid */
   gridAspect?: "square" | "landscape";
-  exportUrl?: string;
-  exportPermission?: string;
-  filters?: { key: string; label: string; options: string[] }[];
+  csvExport?: DashboardCsvConfig;
+  filters?: WorkspaceFilter[];
   serverPagination?: {
     searchParam?: string;
     filterParams?: Record<string, string>;
@@ -199,7 +217,8 @@ const memberFields: WorkspaceField[] = [
     label: "Email",
     type: "email",
     required: true,
-    help: "Used for sign-in and account communications. Changing it marks the address unverified, signs the member out, and cancels old access links. Send a new access link afterward if needed.",
+    help: "Used for sign-in and account communications.",
+    editHelp: "Changing the email marks it unverified, signs the member out, and cancels old access links. Send a new access link afterward if needed.",
   },
   {
     key: "staff_id",
@@ -209,6 +228,7 @@ const memberFields: WorkspaceField[] = [
   {
     key: "title",
     label: "Title",
+    formSpan: 2,
     type: "select",
     options: [
       "Prof.",
@@ -229,8 +249,8 @@ const memberFields: WorkspaceField[] = [
       "Dame",
     ],
   },
-  { key: "other_name", label: "Other names", required: true },
-  { key: "surname", label: "Surname", required: true },
+  { key: "other_name", label: "Other names", required: true, formSpan: 5 },
+  { key: "surname", label: "Surname", required: true, formSpan: 5 },
   {
     key: "gender",
     label: "Gender",
@@ -261,7 +281,7 @@ const memberFields: WorkspaceField[] = [
       "Visiting Scholar",
     ],
   },
-  { key: "phone_number", label: "Phone number" },
+  { key: "phone_number", label: "Phone number", type: "tel" },
   {
     key: "college_id",
     label: "College",
@@ -319,19 +339,9 @@ const memberFields: WorkspaceField[] = [
       accept: "image",
       isPrivate: false,
       aspect: "portrait",
+      library: "public",
     },
-    optionSource: {
-      endpoint: "/api/v1/media?status=ready&page_size=100",
-      queryKey: "ready-profile-images",
-      searchParam: "q",
-      value: (row) => String(row.id),
-      label: (row) => String(row.original_filename),
-      filter: (row) =>
-        row.is_private === false &&
-        String(row.content_type).startsWith("image/"),
-      emptyLabel: "No ready public profile images",
-    },
-    help: "Optional for members. Upload here or reuse a ready public portrait.",
+    help: "Optional. The portrait will be public.",
   },
   {
     key: "roles",
@@ -390,17 +400,7 @@ const executiveFields: WorkspaceField[] = [
       accept: "image",
       isPrivate: false,
       aspect: "portrait",
-    },
-    optionSource: {
-      endpoint: "/api/v1/media?status=ready&page_size=100",
-      queryKey: "ready-profile-images",
-      searchParam: "q",
-      value: (row) => String(row.id),
-      label: (row) => String(row.original_filename),
-      filter: (row) =>
-        row.is_private === false &&
-        String(row.content_type).startsWith("image/"),
-      emptyLabel: "No ready public profile images",
+      library: "public",
     },
     help: "Required for public leadership cards and the executive detail modal.",
   },
@@ -520,17 +520,7 @@ const editorialFields: WorkspaceField[] = [
       accept: "image",
       isPrivate: false,
       aspect: "landscape",
-    },
-    optionSource: {
-      endpoint: "/api/v1/media?status=ready&page_size=100",
-      queryKey: "ready-public-images",
-      searchParam: "q",
-      value: (row) => String(row.id),
-      label: (row) => String(row.original_filename),
-      filter: (row) =>
-        row.is_private === false &&
-        String(row.content_type).startsWith("image/"),
-      emptyLabel: "No ready public images",
+      library: "public",
     },
   },
   { key: "is_featured", label: "Feature this article", type: "checkbox" },
@@ -569,18 +559,7 @@ const editorialFields: WorkspaceField[] = [
       accept: "document",
       multiple: true,
       isPrivate: false,
-    },
-    optionSource: {
-      endpoint: "/api/v1/media?status=ready&page_size=100",
-      queryKey: "ready-public-article-attachments",
-      searchParam: "q",
-      value: (row) => String(row.id),
-      label: (row) =>
-        `${String(row.original_filename)} · ${String(row.content_type)}`,
-      filter: (row) =>
-        row.is_private === false &&
-        !String(row.content_type).startsWith("image/"),
-      emptyLabel: "No ready public documents",
+      library: "public",
     },
     valueFromRow: (row) =>
       Array.isArray(row.attachments)
@@ -690,17 +669,7 @@ const eventFields: WorkspaceField[] = [
       accept: "image",
       isPrivate: false,
       aspect: "landscape",
-    },
-    optionSource: {
-      endpoint: "/api/v1/media?status=ready&page_size=100",
-      queryKey: "ready-public-images",
-      searchParam: "q",
-      value: (row) => String(row.id),
-      label: (row) => String(row.original_filename),
-      filter: (row) =>
-        row.is_private === false &&
-        String(row.content_type).startsWith("image/"),
-      emptyLabel: "No ready public images",
+      library: "public",
     },
   },
   { key: "start_date", label: "Start date", type: "date", required: true },
@@ -837,16 +806,7 @@ const eventFields: WorkspaceField[] = [
       accept: "any",
       multiple: true,
       isPrivate: false,
-    },
-    optionSource: {
-      endpoint: "/api/v1/media?status=ready&page_size=100",
-      queryKey: "ready-public-event-attachments",
-      searchParam: "q",
-      value: (row) => String(row.id),
-      label: (row) =>
-        `${String(row.original_filename)} · ${String(row.content_type)}`,
-      filter: (row) => row.is_private === false,
-      emptyLabel: "No ready public files",
+      library: "public",
     },
     valueFromRow: (row) =>
       Array.isArray(row.attachments)
@@ -933,15 +893,7 @@ const documentFields: WorkspaceField[] = [
       accept: "any",
       multiple: true,
       isPrivate: true,
-    },
-    optionSource: {
-      endpoint: "/api/v1/media?status=ready&page_size=100",
-      queryKey: "ready-files",
-      searchParam: "q",
-      value: (row) => String(row.id),
-      label: (row) =>
-        `${String(row.original_filename)} · ${String(row.content_type)}`,
-      emptyLabel: "No ready files",
+      library: "all",
     },
     help: "Choose one or more files that have completed security scanning.",
   },
@@ -987,17 +939,7 @@ const campaignFields: WorkspaceField[] = [
       accept: "image",
       isPrivate: false,
       aspect: "landscape",
-    },
-    optionSource: {
-      endpoint: "/api/v1/media?status=ready&page_size=100",
-      queryKey: "ready-public-media",
-      searchParam: "q",
-      value: (row) => String(row.id),
-      label: (row) => String(row.original_filename),
-      filter: (row) =>
-        row.is_private === false &&
-        String(row.content_type).startsWith("image/"),
-      emptyLabel: "No ready public images",
+      library: "public",
     },
     help: "Required before a campaign can be scheduled or activated.",
   },
@@ -1083,20 +1025,27 @@ export const workspaces: Record<string, WorkspaceConfig> = {
     queryKey: "members",
     serverPagination: {
       searchParam: "q",
-      filterParams: { status: "status", roles: "role" },
+      filterParams: {
+        status: "status",
+        roles: "role",
+        unit_id: "unit_id",
+        academic_rank: "academic_rank",
+        email_verified: "email_verified",
+      },
       sortFields: ["full_name", "email", "academic_rank", "status"],
     },
-    exportUrl: "/api/v1/members/exports/csv",
-    exportPermission: "members.export",
+    csvExport: memberCsvExport,
     filters: [
       {
         key: "status",
         label: "Status",
         options: ["invited", "active", "suspended", "archived"],
+        multiple: true,
       },
       {
         key: "roles",
         label: "Role",
+        multiple: true,
         options: [
           "member",
           "executive",
@@ -1275,11 +1224,14 @@ export const workspaces: Record<string, WorkspaceConfig> = {
     queryKey: "executives",
     serverPagination: {
       searchParam: "q",
-      filterParams: { is_active: "is_active" },
-      sortFields: ["full_name", "position", "is_active"],
+      filterParams: {
+        is_active: "is_active",
+        is_acting: "is_acting",
+        term_number: "term_number",
+      },
+      sortFields: ["full_name", "position", "is_active", "term_number"],
     },
-    exportUrl: "/api/v1/executives/exports/csv",
-    exportPermission: "members.export",
+    csvExport: executiveCsvExport,
     filters: [
       { key: "is_active", label: "Appointment", options: ["true", "false"] },
     ],
@@ -1507,7 +1459,6 @@ export const workspaces: Record<string, WorkspaceConfig> = {
         label: "Preview",
         permission: "content.view",
         endpoint: (row) => `/api/v1/content/articles/${row.id}`,
-        href: (row) => `/dashboard/preview/news/${row.id}`,
         successMessage: "Preview opened",
         openMode: "panel",
         previewKind: "news",
@@ -1572,6 +1523,16 @@ export const workspaces: Record<string, WorkspaceConfig> = {
         "Permanently delete this announcement? This cannot be undone. Announcements already delivered to members cannot be deleted.",
       danger: true,
     },
+    actions: [
+      {
+        label: "Preview",
+        permission: "content.view",
+        endpoint: (row) => `/api/v1/content/announcements/${row.id}`,
+        successMessage: "Preview opened",
+        openMode: "panel",
+        previewKind: "announcement",
+      },
+    ],
   },
   events: {
     title: "Events",
@@ -1583,6 +1544,7 @@ export const workspaces: Record<string, WorkspaceConfig> = {
       searchParam: "q",
       filterParams: {
         status: "status",
+        period: "period",
         publication_status: "publication_status",
       },
       sortFields: [
@@ -1594,6 +1556,7 @@ export const workspaces: Record<string, WorkspaceConfig> = {
       ],
     },
     filters: [
+      { key: "period", label: "Agenda period", options: ["upcoming", "past", "all"] },
       {
         key: "status",
         label: "Status",
@@ -1603,6 +1566,7 @@ export const workspaces: Record<string, WorkspaceConfig> = {
         key: "publication_status",
         label: "Publication",
         options: ["draft", "review", "scheduled", "published", "archived"],
+        permission: "events.manage",
       },
     ],
     columns: [
@@ -1642,6 +1606,14 @@ export const workspaces: Record<string, WorkspaceConfig> = {
     },
     actions: [
       {
+        label: "Preview",
+        permission: "dashboard.view",
+        endpoint: (row) => `/api/v1/events/${row.id}`,
+        successMessage: "Preview opened",
+        openMode: "panel",
+        previewKind: "event",
+      },
+      {
         label: "Register",
         permission: "dashboard.view",
         endpoint: (row) => `/api/v1/events/${row.id}/registration`,
@@ -1671,7 +1643,13 @@ export const workspaces: Record<string, WorkspaceConfig> = {
     queryKey: "documents",
     serverPagination: {
       searchParam: "q",
-      filterParams: { category: "category", status: "status" },
+      filterParams: {
+        category: "category",
+        status: "status",
+        legal_hold: "legal_hold",
+        dated_from: "dated_from",
+        dated_through: "dated_through",
+      },
       sortFields: [
         "public_id",
         "title",
@@ -1682,11 +1660,12 @@ export const workspaces: Record<string, WorkspaceConfig> = {
       ],
     },
     filters: [
-      { key: "category", label: "Category", options: ["internal", "external"] },
+      { key: "category", label: "Category", options: ["internal", "external"], multiple: true },
       {
         key: "status",
         label: "Status",
         options: ["draft", "review", "published", "archived"],
+        multiple: true,
       },
     ],
     columns: [
@@ -1728,7 +1707,6 @@ export const workspaces: Record<string, WorkspaceConfig> = {
         label: "Preview",
         permission: "documents.view",
         endpoint: (row) => `/api/v1/documents/${row.id}`,
-        href: (row) => `/dashboard/documents/${row.id}/preview`,
         successMessage: "Preview opened",
         openMode: "panel",
         previewKind: "document",
@@ -1747,15 +1725,7 @@ export const workspaces: Record<string, WorkspaceConfig> = {
               accept: "any",
               multiple: true,
               isPrivate: true,
-            },
-            optionSource: {
-              endpoint: "/api/v1/media?status=ready&page_size=100",
-              queryKey: "ready-files",
-              searchParam: "q",
-              value: (row) => String(row.id),
-              label: (row) =>
-                `${String(row.original_filename)} · ${String(row.content_type)}`,
-              emptyLabel: "No ready files",
+              library: "all",
             },
             help: "Upload replacement files here or reuse files already in the secure library.",
           },
@@ -1803,6 +1773,7 @@ export const workspaces: Record<string, WorkspaceConfig> = {
       { key: "status", label: "Status" },
       { key: "content_type", label: "Type" },
       { key: "is_private", label: "Private" },
+      { key: "created_at", label: "Uploaded", dateStyle: "date" },
     ],
     create: {
       label: "Upload assets",
@@ -1923,17 +1894,7 @@ export const workspaces: Record<string, WorkspaceConfig> = {
             isPrivate: false,
             aspect: "square",
             downloadControl: true,
-          },
-          optionSource: {
-            endpoint: "/api/v1/media?status=ready&page_size=100",
-            queryKey: "ready-public-images",
-            searchParam: "q",
-            value: (row) => String(row.id),
-            label: (row) => String(row.original_filename),
-            filter: (row) =>
-              row.is_private === false &&
-              String(row.content_type).startsWith("image/"),
-            emptyLabel: "No ready public images",
+            library: "public",
           },
           help: "Upload images here or reuse ready images from the Media library. Use Allow download on each image to control the public gallery download button. To copy a Google Drive folder into this gallery, save the gallery first, then use Import from Google Drive on edit.",
         },
@@ -1993,17 +1954,7 @@ export const workspaces: Record<string, WorkspaceConfig> = {
             isPrivate: false,
             aspect: "square",
             downloadControl: true,
-          },
-          optionSource: {
-            endpoint: "/api/v1/media?status=ready&page_size=100",
-            queryKey: "ready-public-images",
-            searchParam: "q",
-            value: (row) => String(row.id),
-            label: (row) => String(row.original_filename),
-            filter: (row) =>
-              row.is_private === false &&
-              String(row.content_type).startsWith("image/"),
-            emptyLabel: "No ready public images",
+            library: "public",
           },
           help: "Upload images here or reuse ready images from the Media library. Toggle Allow download per image for the public gallery. Use Import from Google Drive below to copy a shared folder into the Media library.",
         },
@@ -2059,6 +2010,16 @@ export const workspaces: Record<string, WorkspaceConfig> = {
         "Permanently delete this gallery? This cannot be undone. Its shared media assets will be retained.",
       danger: true,
     },
+    actions: [
+      {
+        label: "Preview",
+        permission: "content.view",
+        endpoint: (row) => `/api/v1/galleries/${row.id}`,
+        successMessage: "Preview opened",
+        openMode: "panel",
+        previewKind: "gallery",
+      },
+    ],
   },
   carousel: {
     title: "Homepage carousel",
@@ -2104,18 +2065,7 @@ export const workspaces: Record<string, WorkspaceConfig> = {
             accept: "image",
             isPrivate: false,
             aspect: "landscape",
-          },
-          optionSource: {
-            endpoint: "/api/v1/media?status=ready&page_size=100",
-            queryKey: "ready-public-images",
-            searchParam: "q",
-            value: (row) => String(row.id),
-            label: (row) =>
-              `${String(row.original_filename)} · ${String(row.content_type)}`,
-            filter: (row) =>
-              row.is_private === false &&
-              String(row.content_type).startsWith("image/"),
-            emptyLabel: "No ready public images",
+            library: "public",
           },
           help: "Upload a homepage image here or reuse a ready public image.",
         },
@@ -2159,18 +2109,7 @@ export const workspaces: Record<string, WorkspaceConfig> = {
             accept: "image",
             isPrivate: false,
             aspect: "landscape",
-          },
-          optionSource: {
-            endpoint: "/api/v1/media?status=ready&page_size=100",
-            queryKey: "ready-public-images",
-            searchParam: "q",
-            value: (row) => String(row.id),
-            label: (row) =>
-              `${String(row.original_filename)} · ${String(row.content_type)}`,
-            filter: (row) =>
-              row.is_private === false &&
-              String(row.content_type).startsWith("image/"),
-            emptyLabel: "No ready public images",
+            library: "public",
           },
           help: "Upload a homepage image here or reuse a ready public image.",
         },
@@ -2260,7 +2199,7 @@ export const workspaces: Record<string, WorkspaceConfig> = {
     queryKey: "adverts",
     columns: [
       { key: "name", label: "Placement", subtitleKey: "location" },
-      { key: "size", label: "Size" },
+      { key: "size", label: "Size", representedKeys: ["width", "height"] },
       { key: "is_active", label: "Active" },
     ],
     create: {
@@ -2706,22 +2645,19 @@ export const workspaces: Record<string, WorkspaceConfig> = {
       },
     ],
   },
-  analytics: {
-    title: "Analytics",
-    description:
-      "A current, privacy-aware view of membership, publishing, and event participation.",
-    endpoint: "/api/v1/dashboard/analytics",
-    queryKey: "analytics",
-    columns: [],
-  },
   audit: {
-    title: "Audit ledger",
+    title: "Activity log",
     description:
       "Immutable evidence of sensitive reads, writes, decisions, and security events.",
     endpoint: "/api/v1/admin/audit?page_size=100",
     queryKey: "audit",
     serverPagination: {
       searchParam: "q",
+      filterParams: {
+        outcome: "outcome",
+        occurred_from: "occurred_from",
+        occurred_through: "occurred_through",
+      },
       sortFields: ["action", "resource_type", "outcome", "created_at"],
     },
     columns: [
@@ -2800,32 +2736,6 @@ export const workspaces: Record<string, WorkspaceConfig> = {
       ],
       successMessage: "Feature flag updated",
     },
-  },
-  jobs: {
-    title: "Background jobs",
-    description:
-      "Imports, exports, contact requests, and long-running processing with progress.",
-    endpoint: "/api/v1/admin/jobs?page_size=100",
-    queryKey: "jobs",
-    serverPagination: {
-      searchParam: "q",
-      filterParams: { status: "status" },
-      sortFields: ["kind", "status", "progress", "created_at", "error_message"],
-    },
-    filters: [
-      {
-        key: "status",
-        label: "Status",
-        options: ["queued", "running", "completed", "failed"],
-      },
-    ],
-    columns: [
-      { key: "kind", label: "Job" },
-      { key: "status", label: "Status" },
-      { key: "progress", label: "Progress" },
-      { key: "created_at", label: "Created" },
-      { key: "error_message", label: "Issue" },
-    ],
   },
 };
 

@@ -84,6 +84,43 @@ describe("WorkspaceRowActions", () => {
     expect(onDelete).toHaveBeenCalledTimes(1);
   });
 
+  it("closes the row menu when View is activated in the same row", () => {
+    const { onView } = renderActions();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menu", { name: "Row actions" })).toBeTruthy();
+
+    const view = screen.getByRole("button", { name: "View" });
+    fireEvent.click(view);
+
+    expect(screen.queryByRole("menu", { name: "Row actions" })).toBeNull();
+    expect(onView).toHaveBeenCalledWith(view);
+  });
+
+  it("restores focus to the detail-page action trigger on Escape", () => {
+    render(
+      <WorkspaceRowActions
+        detail
+        actions={actions}
+        onMutation={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: "View" })).toBeNull();
+    const trigger = screen.getByRole("button", { name: "Actions" });
+    fireEvent.click(trigger);
+    const first = screen.getByRole("menuitem", { name: "Reset password" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: "Sign out all devices" }),
+    );
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "Record actions" })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it("omits the overflow trigger when a row has no mutations", () => {
     renderActions({
       canUpdate: false,

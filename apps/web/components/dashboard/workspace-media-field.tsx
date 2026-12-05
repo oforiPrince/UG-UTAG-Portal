@@ -3,7 +3,7 @@
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import {
   FileText,
-  ImageIcon,
+  Images,
   LoaderCircle,
   ShieldCheck,
   UploadCloud,
@@ -13,18 +13,11 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { type MediaAsset, WorkspaceMediaPicker } from "@/components/dashboard/workspace-media-picker";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import type { WorkspaceField } from "@/lib/workspaces";
-
-type MediaAsset = {
-  id: string;
-  original_filename: string;
-  content_type: string;
-  status: string;
-  is_private: boolean;
-  alt_text: string | null;
-};
 
 const IMAGE_TYPES = [
   "image/avif",
@@ -130,7 +123,7 @@ function SelectedAsset({
             alt={asset?.alt_text || asset?.original_filename || field.label}
             className="object-cover"
             sizes="(min-width: 640px) 280px, 100vw"
-            src={`/api/v1/media/${assetId}/content`}
+            src={`/api/v1/media/${encodeURIComponent(assetId)}/content?v=w480`}
           />
         </div>
       ) : (
@@ -181,19 +174,23 @@ function SelectedAsset({
 }
 
 export function WorkspaceMediaField({
+  id,
+  describedBy,
   field,
   value,
   onChange,
   onBusyChange,
-  picker,
+  canBrowseLibrary = false,
   downloadBlockedIds,
   onDownloadBlockedChange,
 }: {
+  id?: string;
+  describedBy?: string;
   field: WorkspaceField;
   value: string | string[];
   onChange: (value: string | string[]) => void;
   onBusyChange?: (busy: boolean) => void;
-  picker?: React.ReactNode;
+  canBrowseLibrary?: boolean;
   downloadBlockedIds?: string[];
   onDownloadBlockedChange?: (ids: string[]) => void;
 }) {
@@ -203,6 +200,7 @@ export function WorkspaceMediaField({
   const queueRef = useRef<QueuedFile[]>([]);
   const [altText, setAltText] = useState("");
   const [dragging, setDragging] = useState(false);
+  const [pickerOpener, setPickerOpener] = useState<HTMLButtonElement | null>(null);
   const [uploaded, setUploaded] = useState(0);
   const allowMultiple = Boolean(field.media?.multiple);
   const ids = selectedIds(field, value);
@@ -364,14 +362,34 @@ export function WorkspaceMediaField({
     field.media?.downloadControl && onDownloadBlockedChange,
   );
   const blockedSet = new Set(downloadBlockedIds ?? []);
+  const browse = canBrowseLibrary && Boolean(field.media?.library);
+  const browseButton = browse ? (
+    <button
+      type="button"
+      disabled={upload.isPending}
+      aria-haspopup="dialog"
+      aria-expanded={Boolean(pickerOpener)}
+      aria-describedby={describedBy}
+      className="flex min-w-0 items-center gap-3 rounded-xl border border-line bg-panel px-4 py-3.5 text-left transition hover:border-coral/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coral disabled:opacity-50"
+      onClick={(event) => setPickerOpener(event.currentTarget)}
+    >
+      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-coral/10 text-coral">
+        <Images aria-hidden="true" className="size-5" />
+      </span>
+      <span className="min-w-0">
+        <span className="block text-sm font-semibold">Browse media</span>
+        <span className="mt-0.5 block text-xs leading-5 text-muted">Choose from the media library</span>
+      </span>
+    </button>
+  ) : null;
 
   return (
-    <div className="grid gap-4">
+    <div className="@container grid min-w-0 gap-4">
       {ids.length ? (
         <div
           className={
             allowMultiple
-              ? "grid gap-3 sm:grid-cols-2"
+              ? "grid grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))] gap-3"
               : `grid gap-3 ${previewWidthClass(field)}`
           }
         >
@@ -393,16 +411,7 @@ export function WorkspaceMediaField({
             />
           ))}
         </div>
-      ) : (
-        <div className="flex min-h-24 items-center justify-center gap-3 rounded-xl border border-dashed border-line bg-ink/[.018] px-5 text-center text-xs font-normal text-muted">
-          {field.media?.accept === "image" ? (
-            <ImageIcon className="size-5 shrink-0" />
-          ) : (
-            <FileText className="size-5 shrink-0" />
-          )}
-          No {allowMultiple ? "files" : "image"} selected yet
-        </div>
-      )}
+      ) : null}
 
       {queue.length ? (
         <div className="overflow-hidden rounded-2xl border border-sky/30 bg-sky/[.035]">
@@ -519,10 +528,12 @@ export function WorkspaceMediaField({
           </div>
         </div>
       ) : (
-        <>
+        <div className={cn("grid min-w-0 gap-3", browse && "@min-[30rem]:grid-cols-2")}>
           <button
+            id={id}
             type="button"
-            className={`grid min-h-28 place-items-center rounded-xl border-2 border-dashed px-5 py-4 text-center transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink/30 ${
+            aria-describedby={describedBy}
+            className={`flex min-w-0 items-center gap-3 rounded-xl border border-dashed px-4 py-3.5 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-coral ${
               dragging
                 ? "border-coral bg-coral/5"
                 : "border-line hover:border-sky hover:bg-sky/[.025]"
@@ -539,13 +550,15 @@ export function WorkspaceMediaField({
               choose(event.dataTransfer.files);
             }}
           >
-            <span>
-              <UploadCloud className="mx-auto size-6 text-coral" />
-              <b className="mt-2 block text-xs">Upload from this form</b>
-              <span className="mt-1 block text-[.62rem] font-normal text-muted">
+            <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-panel text-coral">
+              <UploadCloud aria-hidden="true" className="size-5" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold">{allowMultiple ? "Upload files" : "Upload a file"}</span>
+              <span className="mt-0.5 block text-xs leading-5 text-muted">
                 {allowMultiple
-                  ? "Drop files here or choose several from your device · up to 25 MB each"
-                  : "Drop a file here or choose from your device · up to 25 MB"}
+                  ? "Drop or choose files up to 25 MB each"
+                  : "Drop or choose a file up to 25 MB"}
               </span>
             </span>
           </button>
@@ -553,20 +566,26 @@ export function WorkspaceMediaField({
             ref={input}
             type="file"
             multiple={allowMultiple}
-            className="sr-only"
+            hidden
             accept={accepts.join(",")}
             onChange={(event) => choose(event.target.files)}
           />
-        </>
+          {browseButton}
+        </div>
       )}
 
-      {picker ? (
-        <div className="grid gap-2 border-t border-line pt-4">
-          <span className="text-[.65rem] font-black tracking-wide text-muted uppercase">
-            Or choose an existing ready file
-          </span>
-          {picker}
-        </div>
+      {queue.length ? browseButton : null}
+      {pickerOpener ? (
+        <WorkspaceMediaPicker
+          field={field}
+          opener={pickerOpener}
+          selectedIds={ids}
+          onConfirm={(selection) => {
+            onChange(allowMultiple ? selection : (selection[0] ?? ""));
+            setPickerOpener(null);
+          }}
+          onClose={() => setPickerOpener(null)}
+        />
       ) : null}
     </div>
   );

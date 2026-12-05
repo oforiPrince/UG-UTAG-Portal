@@ -1,3 +1,4 @@
+import csv
 import io
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -545,6 +546,18 @@ async def test_member_management_archives_without_deleting(
     exported = await client.get("/api/v1/members/exports/csv")
     assert exported.status_code == 200
     assert "new.member@example.edu.gh" in exported.text
+    selected = await client.get(
+        "/api/v1/members/exports/csv",
+        params={"q": "new.member", "status": "active", "fields": "email,status"},
+    )
+    assert selected.status_code == 200
+    assert list(csv.reader(io.StringIO(selected.text))) == [
+        ["email", "status"],
+        ["new.member@example.edu.gh", "active"],
+    ]
+    for fields in ("", "password_hash", "email,password_hash"):
+        invalid = await client.get("/api/v1/members/exports/csv", params={"fields": fields})
+        assert invalid.status_code == 422
     reference = await client.get("/api/v1/members/organization-reference.csv")
     assert reference.status_code == 200
     assert reference.text.startswith("college,school,department")
@@ -652,6 +665,18 @@ async def test_member_and_executive_creation_accept_inline_profile_images(
     )
     assert executive_detail.status_code == 200
     assert executive_detail.json()["full_name"] == "Inline Photo"
+
+    exported = await client.get(
+        "/api/v1/executives/exports/csv",
+        params={"q": "Inline", "is_active": "true", "fields": "name,position"},
+    )
+    assert exported.status_code == 200
+    assert list(csv.reader(io.StringIO(exported.text))) == [
+        ["name", "position"],
+        ["Inline Photo", "Executive Member"],
+    ]
+    invalid = await client.get("/api/v1/executives/exports/csv", params={"term_number": 0})
+    assert invalid.status_code == 422
 
     rejected_member = await client.post(
         "/api/v1/members",

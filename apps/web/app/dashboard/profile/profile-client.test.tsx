@@ -17,6 +17,7 @@ describe("executive profile authoring", () => {
     vi.mocked(api).mockImplementation(async (path) => {
       if (path === "/api/v1/auth/me") {
         return {
+          id: "profile-user",
           full_name: "Dr. Ama Owusu",
           email: "ama@example.edu.gh",
           profile_media_id: null,
@@ -36,6 +37,7 @@ describe("executive profile authoring", () => {
           permissions: ["dashboard.view"],
         };
       }
+      if (path === "/api/v1/auth/sessions") return [];
       if (path === "/api/v1/auth/executive-profile") {
         return {
           id: "appointment-1",
@@ -92,7 +94,11 @@ describe("executive profile authoring", () => {
     expect(
       await screen.findByRole("tab", { name: "Public leadership" }),
     ).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Profile" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Profile" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Account", selected: true })).toBeTruthy();
+    expect(screen.getByText("UTAG-001")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save account" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("tab", { name: "Public leadership" }));
     expect(screen.queryByText(/Keep your association identity/i)).toBeNull();
     expect(
       screen.queryByText(/public leadership profile members see/i),
@@ -113,6 +119,9 @@ describe("executive profile authoring", () => {
     });
     expect((publicEmail as HTMLInputElement).disabled).toBe(false);
     expect((publicPhone as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByText("Public email", { exact: true })).toBeNull();
+    fireEvent.click(publicEmail);
+    expect(screen.getByText("Public email", { exact: true })).toBeTruthy();
     expect(
       await screen.findByRole("toolbar", { name: "Text formatting" }),
     ).toBeTruthy();
@@ -173,6 +182,7 @@ describe("executive profile authoring", () => {
     await screen
       .findByRole("tab", { name: "Security" })
       .then((tab) => tab.click());
+    expect(await screen.findByRole("heading", { name: "Signed-in devices" })).toBeTruthy();
     expect(
       (await screen.findAllByRole("button", { name: "Show password" })).length,
     ).toBe(3);

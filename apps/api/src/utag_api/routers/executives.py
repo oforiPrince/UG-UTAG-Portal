@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from utag_api.database import new_id
@@ -21,6 +22,7 @@ from utag_api.models import ExecutiveAppointment, User
 from utag_api.schemas.common import MessageResponse, Page
 from utag_api.schemas.domain import ExecutiveCreate, ExecutiveView
 from utag_api.services.content import sanitize_html
+from utag_api.services.csv_export import CsvFields, CsvIds, csv_safe, export_fields
 from utag_api.services.deletion import commit_permanent_delete
 from utag_api.services.events import record_change
 from utag_api.services.executives import executive_row_order_key
@@ -40,56 +42,84 @@ def view(appointment: ExecutiveAppointment, user: User) -> ExecutiveView:
     )
 
 
-@router.get("", response_model=Page[ExecutiveView])
-async def list_executives(
-    db: DbSession,
-    principal: Annotated[Principal, Depends(require_permissions("members.view"))],
-    page: Annotated[int, Query(ge=1)] = 1,
-    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
-    q: str | None = None,
-    include_past: bool = True,
-    is_active: bool | None = None,
-    sort_by: str | None = None,
-    sort_dir: Annotated[str, Query(pattern="^(asc|desc)$")] = "asc",
-) -> Page[ExecutiveView]:
-    del principal
+class ExecutiveListFilters(BaseModel):
+    q: str | None = None
+    include_past: bool = True
+    is_active: bool | None = None
+    is_acting: bool | None = None
+    term_number: list[Annotated[int, Field(ge=1, le=20)]] = Field(
+        default_factory=list, max_length=20
+    )
+    sort_by: str | None = None
+    sort_dir: str = Field(default="asc", pattern="^(asc|desc)$")
+
+
+def executive_list_filters(
+    filters: Annotated[ExecutiveListFilters, Query()],
+) -> ExecutiveListFilters:
+    return filters
+
+
+async def executive_list_rows(
+    db: DbSession, filters: ExecutiveListFilters, ids: list[UUID] | None = None
+) -> list[tuple[ExecutiveAppointment, User]]:
     statement = select(ExecutiveAppointment, User).join(
         User, User.id == ExecutiveAppointment.user_id
     )
-    if is_active is not None:
-        statement = statement.where(ExecutiveAppointment.is_active.is_(is_active))
-    elif not include_past:
+    if filters.is_active is not None:
+        statement = statement.where(ExecutiveAppointment.is_active.is_(filters.is_active))
+    elif not filters.include_past:
         statement = statement.where(ExecutiveAppointment.is_active.is_(True))
+    if filters.is_acting is not None:
+        statement = statement.where(ExecutiveAppointment.is_acting.is_(filters.is_acting))
+    if filters.term_number:
+        statement = statement.where(ExecutiveAppointment.term_number.in_(filters.term_number))
+    if ids is not None:
+        statement = statement.where(ExecutiveAppointment.id.in_(ids))
     rows = sorted(
-        (await db.execute(statement)).all(),
+        (await db.execute(statement)).tuples().all(),
         key=lambda row: executive_row_order_key(row[0], row[1]),
     )
-    items = [view(appointment, user) for appointment, user in rows]
-    if q and q.strip():
-        needle = q.strip().casefold()
-        items = [
-            item
-            for item in items
+    if filters.q and filters.q.strip():
+        needle = filters.q.strip().casefold()
+        rows = [
+            (appointment, user)
+            for appointment, user in rows
             if needle
             in " ".join(
                 part
                 for part in (
-                    item.full_name,
-                    item.position,
-                    item.portfolio or "",
-                    item.title,
+                    user.full_name,
+                    appointment.position,
+                    appointment.portfolio or "",
+                    user.title,
                 )
                 if part
             ).casefold()
         ]
-    sortable = {"full_name", "position", "is_active"}
-    if sort_by in sortable:
-        reverse = sort_dir == "desc"
-        items = sorted(
-            items,
-            key=lambda item: (getattr(item, sort_by), item.full_name.casefold()),
-            reverse=reverse,
+    sort_by = filters.sort_by
+    if sort_by in ("full_name", "position", "is_active", "term_number"):
+        rows.sort(
+            key=lambda row: (
+                getattr(row[1] if sort_by == "full_name" else row[0], sort_by),
+                row[1].full_name.casefold(),
+            ),
+            reverse=filters.sort_dir == "desc",
         )
+    return rows
+
+
+@router.get("", response_model=Page[ExecutiveView])
+async def list_executives(
+    db: DbSession,
+    principal: Annotated[Principal, Depends(require_permissions("members.view"))],
+    filters: Annotated[ExecutiveListFilters, Depends(executive_list_filters)],
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> Page[ExecutiveView]:
+    del principal
+    rows = await executive_list_rows(db, filters)
+    items = [view(appointment, user) for appointment, user in rows]
     return paginate_sequence(items, page=page, page_size=page_size)
 
 
@@ -117,56 +147,44 @@ async def get_executive(
 async def export_executives(
     db: DbSession,
     principal: Annotated[Principal, Depends(require_permissions("members.export"))],
+    filters: Annotated[ExecutiveListFilters, Depends(executive_list_filters)],
+    fields: CsvFields = None,
+    ids: CsvIds = None,
 ) -> StreamingResponse:
-    rows = sorted(
+    columns = export_fields(
+        fields,
         (
-            await db.execute(
-                select(ExecutiveAppointment, User).join(
-                    User, User.id == ExecutiveAppointment.user_id
-                )
-            )
-        ).all(),
-        key=lambda row: executive_row_order_key(row[0], row[1]),
+            "name", "email", "position", "portfolio", "appointed_on", "ended_on",
+            "term_number", "acting", "current", "public", "show_email", "show_phone",
+        ),
     )
+    rows = await executive_list_rows(db, filters, ids)
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(
-        [
-            "name",
-            "email",
-            "position",
-            "portfolio",
-            "appointed_on",
-            "ended_on",
-            "term_number",
-            "acting",
-            "current",
-            "public",
-            "show_email",
-            "show_phone",
-        ]
-    )
+    writer.writerow(columns)
     for appointment, user in rows:
-        writer.writerow(
-            [
-                user.full_name,
-                user.email,
-                appointment.position,
-                appointment.portfolio or "",
-                appointment.appointed_on or "",
-                appointment.ended_on or "",
-                appointment.term_number,
-                appointment.is_acting,
-                appointment.is_active,
-                appointment.is_public,
-                appointment.show_email,
-                appointment.show_phone,
-            ]
-        )
+        values = {
+            "name": user.full_name,
+            "email": user.email,
+            "position": appointment.position,
+            "portfolio": appointment.portfolio,
+            "appointed_on": appointment.appointed_on,
+            "ended_on": appointment.ended_on,
+            "term_number": appointment.term_number,
+            "acting": appointment.is_acting,
+            "current": appointment.is_active,
+            "public": appointment.is_public,
+            "show_email": appointment.show_email,
+            "show_phone": appointment.show_phone,
+        }
+        writer.writerow(csv_safe(values[column]) for column in columns)
     return StreamingResponse(
         iter([output.getvalue()]),
         media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=ug-utag-executives.csv"},
+        headers={
+            "Content-Disposition": "attachment; filename=ug-utag-executives.csv",
+            "Cache-Control": "private, no-store",
+        },
     )
 
 

@@ -13,7 +13,6 @@ export type PublicFooterSettings = {
 };
 
 export type PublicFeatures = {
-  "association-pulse": boolean;
   "public-resources": boolean;
   "public-gallery": boolean;
 };
@@ -32,7 +31,6 @@ const defaultFooter: PublicFooterSettings = {
 };
 
 const defaultFeatures: PublicFeatures = {
-  "association-pulse": true,
   "public-resources": true,
   "public-gallery": true,
 };

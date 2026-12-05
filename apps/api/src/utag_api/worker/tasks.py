@@ -15,7 +15,7 @@ from redis.asyncio import Redis
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from utag_api.config import get_settings
+from utag_api.config import Settings, get_settings
 from utag_api.database import SessionFactory, new_id
 from utag_api.models import (
     Announcement,
@@ -34,6 +34,7 @@ from utag_api.models import (
 from utag_api.observability import configure_logging, get_logger
 from utag_api.security import decrypt_text
 from utag_api.services import google_drive as drive
+from utag_api.services.delivery import load_email_settings, send_smtp_message
 from utag_api.services.events import EventContext, record_change
 from utag_api.services.notifications import deliver_announcement_notifications
 from utag_api.services.polls import reconcile_poll_lifecycle
@@ -249,14 +250,11 @@ def reconcile_polls() -> int:
 
 
 def _send_message(message: EmailMessage) -> None:
-    if not settings.smtp_host:
-        raise RuntimeError("SMTP is not configured")
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=30) as client:
-        if settings.smtp_use_tls:
-            client.starttls()
-        if settings.smtp_username and settings.smtp_password:
-            client.login(settings.smtp_username, settings.smtp_password.get_secret_value())
-        client.send_message(message)
+    async def delivery_settings() -> Settings:
+        async with SessionFactory() as db:
+            return await load_email_settings(db, settings)
+
+    send_smtp_message(message, asyncio.run(delivery_settings()))
 
 
 @celery_app.task(  # type: ignore[misc]
@@ -279,7 +277,6 @@ def send_password_reset(user_id: str, encrypted_token: str) -> None:
     reset_url = f"{settings.public_web_url}/reset-password?token={raw_token}"
     message = EmailMessage()
     message["Subject"] = "Reset your UG UTAG Portal password"
-    message["From"] = settings.smtp_from_email
     message["To"] = user.email
     message.set_content(
         f"Hello {user.full_name},\n\n"
@@ -310,7 +307,6 @@ def send_invitation(user_id: str, encrypted_token: str) -> None:
     invitation_url = f"{settings.public_web_url}/accept-invitation?token={raw_token}"
     message = EmailMessage()
     message["Subject"] = "Welcome to the UG UTAG Portal"
-    message["From"] = settings.smtp_from_email
     message["To"] = user.email
     message.set_content(
         f"Hello {user.full_name},\n\n"
@@ -349,7 +345,6 @@ def deliver_contact_message(job_id: str) -> None:
     sender_email = str(data.get("email") or "")
     message = EmailMessage()
     message["Subject"] = f"Contact form: {data.get('subject') or 'New message'}"
-    message["From"] = settings.smtp_from_email
     message["To"] = settings.contact_recipient_email
     if sender_email:
         message["Reply-To"] = sender_email

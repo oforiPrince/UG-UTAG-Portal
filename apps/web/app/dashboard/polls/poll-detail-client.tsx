@@ -2,19 +2,17 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowLeft,
+  Vote,
   BellRing,
   CalendarDays,
   Check,
   CheckCheck,
   Clock3,
   Copy,
-  Download,
   Edit3,
   EyeOff,
   FileText,
   Info,
-  LoaderCircle,
   LockKeyhole,
   Printer,
   Radio,
@@ -28,10 +26,17 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { DashboardCsvExport } from "@/components/dashboard/dashboard-csv-export";
+import {
+  DetailBackLink,
+  DetailHeader,
+  DetailPanel,
+} from "@/components/dashboard/dashboard-detail-page";
 import { useRealtime } from "@/components/realtime-provider";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { API_URL, api } from "@/lib/api";
+import { api } from "@/lib/api";
+import { pollCsvExport } from "@/lib/dashboard-exports";
 import {
   accraInputToUtc,
   formatPollDate,
@@ -89,11 +94,9 @@ function PollBallot({ poll }: { poll: Poll }) {
     selected.length === (poll.my_vote?.length ?? 0) &&
     selected.every((id) => poll.my_vote?.includes(id));
   return (
-    <section className="workspace-folio rounded-[1.5rem] p-6 sm:p-8">
+    <section className="record-panel p-5 sm:p-7">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="eyebrow text-coral">
-          {poll.has_voted ? "Your ballot" : "Have your say"}
-        </p>
+        <p className="eyebrow text-coral">Your ballot</p>
         <span className="flex items-center gap-1.5 text-[.65rem] text-muted">
           <LockKeyhole className="size-3.5" />
           {poll.privacy === "named" ? "Named" : "Confidential"}
@@ -232,7 +235,7 @@ function PollBallot({ poll }: { poll: Poll }) {
 
 type OrganizerAction = "remind" | "extend" | "close";
 
-function OrganizerTools({ poll, now }: { poll: Poll; now: number }) {
+function OrganizerTools({ poll, now, namedBallots }: { poll: Poll; now: number; namedBallots: boolean }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [action, setAction] = useState<OrganizerAction | null>(null);
@@ -240,7 +243,6 @@ function OrganizerTools({ poll, now }: { poll: Poll; now: number }) {
   const [deadline, setDeadline] = useState(utcToAccraInput(poll.closes_at));
   const [confirmAction, setConfirmAction] = useState(false);
   const [publishConfirm, setPublishConfirm] = useState(false);
-  const [exporting, setExporting] = useState(false);
   const [requestId, setRequestId] = useState<string | null>(null);
   const recipients = useQuery({
     queryKey: ["polls", "reminder-preview", poll.id],
@@ -308,30 +310,6 @@ function OrganizerTools({ poll, now }: { poll: Poll; now: number }) {
       );
     },
   });
-  async function exportCsv() {
-    setExporting(true);
-    try {
-      const response = await fetch(
-        `${API_URL}/api/v1/polls/${poll.id}/export`,
-        { credentials: "include" },
-      );
-      if (!response.ok)
-        throw new Error("The report could not be exported. Please try again.");
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `utag-poll-${poll.id}.csv`;
-      link.click();
-      URL.revokeObjectURL(url);
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "Could not export results",
-      );
-    } finally {
-      setExporting(false);
-    }
-  }
   function prepareAction() {
     if (action === "remind") {
       if (!recipients.data?.recipient_count) return;
@@ -366,8 +344,7 @@ function OrganizerTools({ poll, now }: { poll: Poll; now: number }) {
         !action && "poll-organizer-panel",
       )}
     >
-      <p className="eyebrow text-coral">Organizer desk</p>
-      <h2 className="mt-2 text-lg font-black">Keep the decision moving</h2>
+      <h2 className="text-lg font-semibold tracking-tight">Organizer tools</h2>
       <div
         aria-label="Poll organizer actions"
         data-poll-organizer-actions
@@ -436,19 +413,11 @@ function OrganizerTools({ poll, now }: { poll: Poll; now: number }) {
           <Copy className="size-3.5" /> Duplicate poll
         </Button>
         {poll.can_export ? (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={exporting}
-            onClick={exportCsv}
-          >
-            {exporting ? (
-              <LoaderCircle className="size-3.5 animate-spin" />
-            ) : (
-              <Download className="size-3.5" />
-            )}{" "}
-            Export CSV
-          </Button>
+          <DashboardCsvExport
+            label="Export CSV"
+            config={pollCsvExport(poll.id, namedBallots)}
+            description="Choose which fields to include in the CSV for this poll."
+          />
         ) : null}
         {poll.can_view_results ? (
           <Button asChild variant="outline" size="sm">
@@ -593,59 +562,55 @@ export function PollDetailClient({ pollId }: { pollId: string }) {
   });
   const now = usePollClock(poll.data?.server_now, poll.dataUpdatedAt);
   usePollBoundaryRefresh(poll.data, poll.dataUpdatedAt);
-  if (poll.isLoading) return <PollLoading label="Opening the conversation…" />;
+  if (poll.isLoading) return <PollLoading label="Loading poll…" />;
   if (poll.error || !poll.data)
     return <PollError retry={() => poll.refetch()} />;
   const data = poll.data;
   return (
-    <div className="grid min-w-0 gap-6">
-      <Link
-        href="/dashboard/polls"
-        className="inline-flex w-fit items-center gap-2 text-xs font-bold text-muted"
-      >
-        <ArrowLeft className="size-4" /> Back to polls
-      </Link>
-      <header className="flex flex-wrap items-start justify-between gap-5">
-        <div className="max-w-3xl">
-          <PollStatusBadge status={data.status} />
-          <h1 className="display-type mt-4 text-3xl leading-tight sm:text-4xl">
-            {data.title}
-          </h1>
-        </div>
-        <div className="rounded-2xl border border-gold/25 bg-gold/6 px-5 py-4">
-          <p className="flex items-center gap-2 text-xs font-bold">
-            <Clock3 className="size-4 text-gold" />
-            {data.status === "scheduled"
-              ? "Voting opens in"
-              : data.status === "closed"
-                ? "Voting complete"
-                : "Voting window"}
-          </p>
-          <p className="mt-2 text-base font-black">
-            {data.status === "draft"
-              ? "Draft · not published"
-              : data.status === "closed"
-                ? "Poll closed"
-                : pollCountdown(
-                    data.status === "scheduled"
-                      ? data.opens_at
-                      : data.closes_at,
-                    now,
-                  )}
-          </p>
-        </div>
-      </header>
-      <div className="grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
+    <div className="@container/detail grid min-w-0 gap-4">
+      <DetailBackLink href="/dashboard/polls">Back to polls</DetailBackLink>
+      <DetailHeader
+        label="Poll"
+        title={data.title}
+        identity={
+          <span className="record-identity">
+            <Vote aria-hidden="true" className="size-6" />
+          </span>
+        }
+        status={<PollStatusBadge status={data.status} />}
+        actions={
+          <div className="rounded-xl border border-line bg-paper/80 px-4 py-3">
+            <p className="flex items-center gap-2 text-xs font-bold">
+              <Clock3 className="size-4 text-gold" />
+              {data.status === "scheduled"
+                ? "Voting opens in"
+                : data.status === "closed"
+                  ? "Voting complete"
+                  : "Voting window"}
+            </p>
+            <p className="mt-2 text-base font-black">
+              {data.status === "draft"
+                ? "Draft · not published"
+                : data.status === "closed"
+                  ? "Poll closed"
+                  : pollCountdown(
+                      data.status === "scheduled"
+                        ? data.opens_at
+                        : data.closes_at,
+                      now,
+                    )}
+            </p>
+          </div>
+        }
+      />
+      <div className="grid min-w-0 items-start gap-5 @min-[52rem]/detail:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)]">
         <div className="grid min-w-0 gap-5">
           <PollBallot
             poll={data}
             key={`${data.id}:${data.my_vote?.join(",") ?? "unvoted"}`}
           />
-          <section className="rounded-2xl border border-line p-5">
-            <h3 className="flex items-center gap-2 text-xs font-bold">
-              <CalendarDays className="size-4 text-coral" /> The voting window
-            </h3>
-            <dl className="mt-4 grid gap-4 text-xs sm:grid-cols-2">
+          <DetailPanel title="Voting window" icon={CalendarDays}>
+            <dl className="record-facts text-sm">
               <div>
                 <dt className="text-muted">Opens · Accra (GMT)</dt>
                 <dd className="mt-1 font-semibold">
@@ -665,19 +630,19 @@ export function PollDetailClient({ pollId }: { pollId: string }) {
                 </dd>
               </div>
             </dl>
-            <p className="mt-4 flex items-center gap-2 text-xs text-muted">
+            <p className="flex items-center gap-2 border-t border-line px-4 py-3 text-xs text-muted">
               <Users className="size-3.5" /> {formatNumber(data.eligible_count)}{" "}
               eligible members ·{" "}
               {data.published_at
                 ? "Voting roll fixed at publication"
                 : "Audience preview"}
             </p>
-          </section>
+          </DetailPanel>
         </div>
         <div className="grid min-w-0 gap-5">
           {data.can_view_results ? (
             result.isLoading ? (
-              <PollLoading label="Counting the participation…" />
+              <PollLoading label="Loading poll results…" />
             ) : result.error || !result.data ? (
               <PollError
                 message="Results could not be refreshed. Your ballot remains recorded."
@@ -687,11 +652,10 @@ export function PollDetailClient({ pollId }: { pollId: string }) {
               <PollResultsPanel poll={data} results={result.data} />
             )
           ) : (
-            <section className="workspace-folio rounded-[1.5rem] p-7 sm:p-9">
+            <section className="record-panel p-5 sm:p-7">
               <span className="grid size-12 place-items-center rounded-2xl bg-gold/10 text-gold">
                 <EyeOff className="size-5" />
               </span>
-              <p className="eyebrow mt-6 text-coral">A fair space to decide</p>
               <h2 className="display-type mt-3 text-2xl">
                 {data.results_visibility === "after_vote"
                   ? "Results after your vote"
@@ -700,7 +664,7 @@ export function PollDetailClient({ pollId }: { pollId: string }) {
               <p className="mt-4 text-sm leading-7 text-muted">
                 {data.results_visibility === "after_vote"
                   ? "Cast your ballot to follow the aggregate results."
-                  : `Your choice matters on its own. Aggregate member results will be available after the voting window closes${data.closes_at ? ` on ${formatPollDate(data.closes_at)} GMT` : ""}.`}
+                  : `Aggregate results will be available after the voting window closes${data.closes_at ? ` on ${formatPollDate(data.closes_at)} GMT` : ""}.`}
               </p>
               <div className="workspace-rule mt-6" />
               <p className="mt-5 flex items-start gap-2 text-xs leading-6 text-muted">
@@ -710,7 +674,7 @@ export function PollDetailClient({ pollId }: { pollId: string }) {
             </section>
           )}
           {data.can_manage ? (
-            <OrganizerTools poll={data} now={now} />
+            <OrganizerTools poll={data} now={now} namedBallots={result.data?.named_voters != null} />
           ) : !data.can_view_results ? (
             <p className="flex items-start gap-2 px-2 text-xs leading-6 text-muted">
               <FileText className="mt-1 size-4 shrink-0" />

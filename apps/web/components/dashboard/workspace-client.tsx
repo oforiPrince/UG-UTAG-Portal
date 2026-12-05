@@ -2,19 +2,24 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowDownToLine,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   ArrowUpDown,
   Check,
   ChevronDown,
   ChevronLeft,
-  ChevronRight,
   CircleAlert,
   CirclePlus,
   Filter,
+  FileText,
+  LayoutGrid,
+  List,
   ImageIcon,
   Inbox,
   LoaderCircle,
+  MoveHorizontal,
+  PanelsTopLeft,
   Pencil,
   RefreshCw,
   Search,
@@ -25,8 +30,10 @@ import {
 import Image from "next/image";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  type CSSProperties,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -35,32 +42,42 @@ import {
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
+import { DashboardCsvExport } from "@/components/dashboard/dashboard-csv-export";
+import { DashboardPagination } from "@/components/dashboard/dashboard-pagination";
+import { DashboardPageHeading } from "@/components/dashboard/dashboard-page-heading";
+import {
+  DashboardRowNumber,
+  DashboardRowNumberHeader,
+} from "@/components/dashboard/dashboard-row-number";
+import { DashboardLoading } from "@/components/dashboard/dashboard-status";
+import { DashboardOverlay } from "@/components/dashboard/dashboard-overlay";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { WorkspacePanelPreview } from "@/components/dashboard/workspace-panel-preview";
+import { usePublishingPreview } from "@/components/dashboard/publishing-preview";
 import { RecordDetailsView } from "@/components/dashboard/record-details-view";
+import { WorkspaceFilterField } from "@/components/dashboard/workspace-filter-field";
 import { WorkspaceRowActions } from "@/components/dashboard/workspace-row-actions";
+import {
+  useWorkspaceColumns,
+  WorkspaceColumnPicker,
+} from "@/components/dashboard/workspace-column-picker";
 import { RichTextEditor } from "@/components/dashboard/rich-text-editor";
 import { WorkspaceMediaField } from "@/components/dashboard/workspace-media-field";
 import { GoogleDriveGalleryImport } from "@/components/dashboard/google-drive-gallery-import";
 import { API_URL, api } from "@/lib/api";
+import { navigationItemForPath, navigation } from "@/lib/navigation";
 import {
   defaultDeliveryCapabilities,
   deliveryAvailable as isDeliveryAvailable,
 } from "@/lib/delivery-capabilities";
-import {
-  analyticsSnapshotFrom,
-  formatAnalyticsValue,
-  type AnalyticsSnapshot,
-} from "@/lib/workspace-analytics";
 import {
   compactDateLabel,
   display,
   displayChoice,
   displayTitleWithoutDuplicateSubtitle,
 } from "@/lib/workspace-display";
-import { visibleDetailEntries } from "@/lib/workspace-detail";
+import { additionalDetailEntries } from "@/lib/workspace-detail";
 import { rowActionsFor } from "@/lib/workspace-row-actions";
 import {
   documentAudiencesForCategory,
@@ -77,18 +94,23 @@ import {
   workspacePresentationFor,
   type WorkspaceWizardStep,
 } from "@/lib/workspace-presentation";
+import {
+  availableTableColumns,
+  validFilterValue,
+  workspaceFilterLabel,
+  workspaceTableFilters,
+  workspaceTables,
+  type WorkspaceFilters,
+} from "@/lib/workspace-table";
 import type {
   WorkspaceColumn,
   WorkspaceConfig,
   WorkspaceField,
   WorkspaceMutation,
-  WorkspacePreviewKind,
   WorkspaceRow,
 } from "@/lib/workspaces";
 import {
   cn,
-  formatPersonName,
-  formatRankForName,
   humanize,
   initials,
   matchCaseStyle,
@@ -287,7 +309,7 @@ function workspaceEndpoint(
   config: WorkspaceConfig,
   page: number,
   search: string,
-  filters: Record<string, string>,
+  filters: WorkspaceFilters,
   sort?: { key: string; direction: "asc" | "desc" },
 ) {
   if (!config.serverPagination) return config.endpoint;
@@ -303,10 +325,10 @@ function workspaceEndpoint(
   for (const [field, parameter] of Object.entries(
     config.serverPagination.filterParams ?? {},
   )) {
-    const value = filters[field];
-    if (value) params.set(parameter, value);
-    else params.delete(parameter);
+    params.delete(parameter);
+    for (const value of filters[field] ?? []) params.append(parameter, value);
   }
+  if (config.key === "events" && !params.has("period")) params.set("period", "upcoming");
   if (sort) {
     params.set("sort_by", sort.key);
     params.set("sort_dir", sort.direction);
@@ -363,6 +385,7 @@ export function rowsFrom(data: unknown): WorkspaceRow[] {
 export function WorkspaceSelect({
   id,
   labelledBy,
+  describedBy,
   field,
   value,
   autoFocus,
@@ -373,6 +396,7 @@ export function WorkspaceSelect({
 }: {
   id: string;
   labelledBy: string;
+  describedBy?: string;
   field: WorkspaceField;
   value: FormValue;
   autoFocus: boolean;
@@ -382,7 +406,8 @@ export function WorkspaceSelect({
   record?: WorkspaceRow;
 }) {
   const source = field.optionSource;
-  const [open, setOpen] = useState(false);
+  const [menuHost, setMenuHost] = useState<HTMLElement | null>(null);
+  const open = menuHost !== null;
   const [search, setSearch] = useState("");
   const [activeIndex, setActiveIndex] = useState(-1);
   const [menuPosition, setMenuPosition] = useState<SelectMenuPosition | null>(
@@ -458,7 +483,7 @@ export function WorkspaceSelect({
   );
 
   const closeMenu = useCallback((restoreFocus = false) => {
-    setOpen(false);
+    setMenuHost(null);
     setSearch("");
     setActiveIndex(-1);
     setMenuPosition(null);
@@ -565,7 +590,7 @@ export function WorkspaceSelect({
       closeMenu(true);
     };
     const menu =
-      open && menuPosition && typeof document !== "undefined"
+      menuHost && menuPosition
         ? createPortal(
             <div
               ref={menuRef}
@@ -712,7 +737,7 @@ export function WorkspaceSelect({
                 ) : null}
               </div>
             </div>,
-            document.body,
+            menuHost,
           )
         : null;
 
@@ -724,12 +749,14 @@ export function WorkspaceSelect({
           type="button"
           role="combobox"
           aria-labelledby={labelledBy}
+          aria-describedby={describedBy}
+          aria-required={field.required}
           aria-expanded={open}
           aria-controls={`${id}-options`}
           aria-haspopup="listbox"
           autoFocus={autoFocus}
           disabled={disabled}
-          onClick={() => {
+          onClick={(event) => {
             if (open) closeMenu();
             else {
               setActiveIndex(
@@ -739,7 +766,7 @@ export function WorkspaceSelect({
                     ? 0
                     : -1,
               );
-              setOpen(true);
+              setMenuHost(event.currentTarget.closest<HTMLElement>("dialog[open], .dashboard-canvas") ?? document.body);
             }
           }}
           onKeyDown={(event) => {
@@ -752,9 +779,9 @@ export function WorkspaceSelect({
                   ? 0
                   : -1,
             );
-            setOpen(true);
+            setMenuHost(event.currentTarget.closest<HTMLElement>("dialog[open], .dashboard-canvas") ?? document.body);
           }}
-          className="workspace-control flex min-h-10 w-full min-w-0 items-center justify-between gap-3 rounded-xl px-4 text-left text-sm font-normal disabled:cursor-not-allowed disabled:opacity-70"
+          className="workspace-control flex min-h-11 w-full min-w-0 items-center justify-between gap-3 rounded-xl px-4 text-left text-base font-normal disabled:cursor-not-allowed disabled:opacity-70 sm:text-sm"
         >
           <span
             className={cn(
@@ -778,41 +805,48 @@ export function WorkspaceSelect({
   }
 
   return (
-    <select
-      id={id}
-      aria-labelledby={labelledBy}
-      autoFocus={autoFocus}
-      required={field.required}
-      value={String(value)}
-      disabled={
-        dependentDisabled ||
-        (Boolean(source) &&
-          (optionState.isLoading ||
-            optionState.isError ||
-            options.length === 0))
-      }
-      onChange={(event) => onChange(event.target.value)}
-      className="workspace-control min-h-10 rounded-xl px-4 text-sm font-normal disabled:cursor-not-allowed disabled:opacity-70"
-    >
-      <option value="">{emptyLabel}</option>
-      {options.map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
+    <div className="relative min-w-0">
+      <select
+        id={id}
+        aria-labelledby={labelledBy}
+        aria-describedby={describedBy}
+        autoFocus={autoFocus}
+        required={field.required}
+        value={String(value)}
+        disabled={
+          dependentDisabled ||
+          (Boolean(source) &&
+            (optionState.isLoading || optionState.isError || options.length === 0))
+        }
+        onChange={(event) => onChange(event.target.value)}
+        className={cn(
+          "workspace-control min-h-11 w-full appearance-none rounded-xl pr-10 pl-4 text-base font-normal disabled:cursor-not-allowed disabled:opacity-70 sm:text-sm",
+          !value && "text-muted",
+        )}
+      >
+        <option value="">{emptyLabel}</option>
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+      <ChevronDown aria-hidden="true" className="pointer-events-none absolute top-1/2 right-4 size-4 -translate-y-1/2 text-muted" />
+    </div>
   );
 }
 
 function WorkspaceMultiSelect({
   id,
   labelledBy,
+  describedBy,
   field,
   value,
   onChange,
 }: {
   id: string;
   labelledBy: string;
+  describedBy?: string;
   field: WorkspaceField;
   value: FormValue;
   onChange: (value: string[]) => void;
@@ -852,6 +886,7 @@ function WorkspaceMultiSelect({
     <fieldset
       id={id}
       aria-labelledby={labelledBy}
+      aria-describedby={describedBy}
       className="workspace-control max-h-64 overflow-y-auto rounded-xl p-2"
     >
       <legend className="sr-only">{field.label}</legend>
@@ -1009,13 +1044,6 @@ function displayWithPersonCase(
   fieldKey: string,
   row?: WorkspaceRow,
 ) {
-  if (fieldKey === "full_name" && typeof value === "string") {
-    return formatPersonName(value);
-  }
-  if (fieldKey === "academic_rank" && typeof value === "string") {
-    const name = typeof row?.full_name === "string" ? row.full_name : undefined;
-    return formatRankForName(name, value) || display(value, fieldKey);
-  }
   if (fieldKey === "title" && typeof value === "string") {
     const name =
       typeof row?.full_name === "string"
@@ -1053,7 +1081,7 @@ export function ValueDisplay({
   }
   if (fieldKey === "key" && typeof value === "string") {
     return (
-      <>{SITE_SETTING_LABELS[value] ?? humanize(value.replace(/[.-]/g, " "))}</>
+      <>{SITE_SETTING_LABELS[value] ?? displayChoice(value, fieldKey)}</>
     );
   }
   if (fieldKey === "audiences" && Array.isArray(value)) {
@@ -1065,7 +1093,7 @@ export function ValueDisplay({
             className={
               compact
                 ? "workspace-table-chip w-fit max-w-full bg-ink/5 text-muted"
-                : "rounded-full bg-ink/5 px-2.5 py-1 text-[.68rem] font-semibold"
+                : "rounded bg-ink/5 px-2.5 py-1 text-[.68rem] font-semibold"
             }
           >
             {audienceLabel(item, index)}
@@ -1087,7 +1115,7 @@ export function ValueDisplay({
               className={
                 compact
                   ? "workspace-table-chip w-fit max-w-full bg-ink/5 text-muted"
-                  : "rounded-full bg-ink/5 px-2.5 py-1 text-[.68rem]"
+                  : "rounded bg-ink/5 px-2.5 py-1 text-[.68rem]"
               }
             >
               {displayChoice(item, fieldKey)}
@@ -1288,50 +1316,26 @@ function isDateField(key: string) {
   return /(_at|_on|_date)$/.test(key) || key === "date";
 }
 
-function AnalyticsDashboard({ snapshot }: { snapshot: AnalyticsSnapshot }) {
-  return (
-    <div className="grid gap-0">
-      <div className="grid grid-cols-1 divide-y divide-line border-b border-line sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-        {snapshot.groups.map((group) => {
-          const headline = group.metrics[0];
-          return (
-            <div key={group.id} className="min-w-0 px-4 py-3">
-              <p className="text-[.6rem] font-semibold tracking-[.08em] text-muted uppercase">
-                {group.label}
-              </p>
-              <p className="mt-1 truncate text-[13px] font-medium tabular-nums text-ink">
-                {headline
-                  ? `${formatAnalyticsValue(headline.value)} ${headline.label.toLowerCase()}`
-                  : "—"}
-              </p>
-            </div>
-          );
-        })}
-      </div>
-      <div className="grid gap-6 p-4 lg:grid-cols-3">
-        {snapshot.groups.map((group) => (
-          <section key={group.id} className="min-w-0">
-            <h2 className="text-[.6rem] font-semibold tracking-[.08em] text-muted uppercase">
-              {group.label}
-            </h2>
-            <dl className="mt-2 divide-y divide-line/80 border-y border-line/80">
-              {group.metrics.map((metric) => (
-                <div
-                  key={metric.key}
-                  className="flex items-baseline justify-between gap-4 py-2"
-                >
-                  <dt className="text-[13px] text-muted">{metric.label}</dt>
-                  <dd className="text-[13px] font-medium tabular-nums text-ink">
-                    {formatAnalyticsValue(metric.value)}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-        ))}
-      </div>
-    </div>
-  );
+const columnWidths: Record<string, number> = {
+  staff_id: 6.5,
+  email: 16,
+  status: 9,
+  roles: 10,
+  email_verified: 8,
+  academic_rank: 10,
+  college_name: 13,
+  school_name: 14,
+  department_name: 15,
+  parent_name: 13,
+  position: 12,
+  portfolio: 13,
+  placement_name: 12,
+  reason: 14,
+};
+
+function workspaceColumnWidth(column: WorkspaceColumn) {
+  return columnWidths[column.key] ??
+    (isDateField(column.key) || column.dateStyle ? 12 : 9);
 }
 
 function DirectoryAvatar({
@@ -1345,9 +1349,10 @@ function DirectoryAvatar({
 }) {
   const image = recordImages(row)[0];
   const [broken, setBroken] = useState(false);
-  const shell = compact
-    ? "relative grid size-7 shrink-0 place-items-center overflow-hidden rounded-full bg-[#0b1a2e] text-paper"
-    : "relative grid size-11 shrink-0 place-items-center overflow-hidden rounded-full bg-[#0b1a2e] text-paper";
+  const shell = cn(
+    "relative grid shrink-0 place-items-center overflow-hidden rounded-full bg-coral/15 text-coral",
+    compact ? "size-7" : "size-11",
+  );
   if (image && !broken) {
     return (
       <span className={shell}>
@@ -1395,32 +1400,13 @@ function RecordCardMedia({
 }) {
   const image = recordImages(row)[0];
   const aspectClass = aspect === "square" ? "aspect-square" : "aspect-[16/10]";
-  const contentType =
-    typeof row.content_type === "string" ? row.content_type : "";
-  const status = typeof row.status === "string" ? row.status : "";
-  const filename =
-    typeof row.original_filename === "string"
-      ? row.original_filename
-      : typeof row.title === "string"
-        ? row.title
-        : "Asset";
-
   if (!image) {
-    const typeLabel = contentType
-      ? contentType.split("/").pop()?.toUpperCase() || contentType
-      : status
-        ? humanize(status)
-        : "File";
+    const Icon = typeof row.content_type === "string" && !row.content_type.startsWith("image/")
+      ? FileText
+      : ImageIcon;
     return (
-      <div
-        className={`flex ${aspectClass} flex-col items-center justify-center gap-1 bg-[#0b1a2e]/[0.04] px-4 text-center`}
-      >
-        <span className="text-[.62rem] font-black tracking-wide text-muted uppercase">
-          {typeLabel}
-        </span>
-        <span className="line-clamp-2 text-xs font-bold text-ink/70">
-          {filename}
-        </span>
+      <div aria-hidden="true" className={`grid ${aspectClass} place-items-center bg-panel text-muted`}>
+        <Icon className="size-8" />
       </div>
     );
   }
@@ -1526,7 +1512,10 @@ function WorkspaceTableCell({
           <RecordThumbnail row={row} />
         )}
         <span className="min-w-0">
-          <span className="block truncate font-medium text-ink">
+          <span
+            className="line-clamp-2 font-semibold text-ink [overflow-wrap:break-word]"
+            title={displayWithPersonCase(titleValue, column.key, row)}
+          >
             <ValueDisplay
               value={titleValue}
               fieldKey={column.key}
@@ -1536,7 +1525,8 @@ function WorkspaceTableCell({
             />
           </span>
           {subtitle != null && column.subtitleKey ? (
-            <span className="mt-0.5 block truncate text-[12px] font-normal text-muted">
+            <span className="mt-0.5 block truncate text-[12px] font-normal text-muted"
+              title={display(subtitle, column.subtitleKey)}>
               <ValueDisplay
                 value={subtitle}
                 fieldKey={column.subtitleKey}
@@ -1593,11 +1583,13 @@ function WorkspaceTableCell({
       )}
     >
       <span
-        className={
-          statusLike
-            ? `workspace-table-chip w-fit max-w-full ${statusClass(value)}`
-            : "text-[13px] text-muted"
-        }
+        className={cn(
+          "max-w-full",
+          statusLike ? `workspace-table-chip w-fit ${statusClass(value)}` : "text-[13px] text-muted",
+          column.key === "email" ? "truncate" :
+            !statusLike && typeof value === "string" && "line-clamp-2 [overflow-wrap:break-word]",
+        )}
+        title={typeof value === "string" ? display(value, column.key) : undefined}
       >
         <ValueDisplay
           value={value}
@@ -1608,7 +1600,8 @@ function WorkspaceTableCell({
         />
       </span>
       {subtitle != null && column.subtitleKey ? (
-        <span className="max-w-[12rem] truncate text-[12px] font-normal text-muted">
+        <span className="max-w-full truncate text-[12px] font-normal text-muted"
+          title={display(subtitle, column.subtitleKey)}>
           <ValueDisplay
             value={subtitle}
             fieldKey={column.subtitleKey}
@@ -2359,15 +2352,15 @@ export function MutationForm({
     return String(value || "Not provided");
   }
 
+  const Heading = variant === "page" ? "h1" : "h2";
+  const StepHeading = variant === "page" ? "h2" : "h3";
   return (
-    <div
-      className={variant === "page" ? "mx-auto w-full max-w-5xl" : undefined}
-    >
+    <div className={cn("@container min-w-0", variant === "page" && "dashboard-form-page")}>
       {variant === "page" ? (
         <Button
           type="button"
           variant="ghost"
-          className="mb-4 w-fit px-1 text-xs text-muted hover:bg-transparent hover:text-ink"
+          className="w-fit max-w-full px-1 text-xs whitespace-normal text-muted hover:bg-transparent hover:text-ink"
           onClick={requestClose}
         >
           <ArrowLeft className="size-4" />
@@ -2376,22 +2369,15 @@ export function MutationForm({
             : `Back to ${config.title}`}
         </Button>
       ) : null}
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="eyebrow text-coral">
-            {mode === "create"
-              ? mutation.clientOnly
-                ? config.title
-                : `New ${formNoun.toLowerCase()}`
-              : `Edit ${formNoun.toLowerCase()}`}
-          </p>
-          <h2 className="mt-1.5 text-xl font-semibold tracking-tight">
+      <div className="flex min-w-0 items-start justify-between gap-4">
+        <div className="min-w-0">
+          <Heading className={variant === "page" ? "display-type text-xl sm:text-2xl" : "text-xl font-semibold tracking-tight"}>
             {mutation.label}
-          </h2>
+          </Heading>
           <p className="mt-1.5 max-w-2xl text-sm leading-6 text-muted">
             {wizardSteps.length
-              ? "Work through each section, then review everything before saving. Required fields are marked."
-              : "Required fields are marked. Save when the information is complete."}
+              ? "Required fields are marked. Review your changes in the final step."
+              : "Required fields are marked."}
           </p>
         </div>
         {showCloseButton ? (
@@ -2400,16 +2386,14 @@ export function MutationForm({
             variant="ghost"
             onClick={requestClose}
             aria-label="Close form"
+            data-workspace-form-close
           >
             <X className="size-5" />
           </Button>
         ) : null}
       </div>
       {wizardSteps.length ? (
-        <nav
-          aria-label="Form progress"
-          className="workspace-stepper scrollbar-subtle mt-5"
-        >
+        <nav aria-label="Form progress" className="workspace-stepper">
           {wizardSteps.map((step, index) => (
             <button
               key={step.id}
@@ -2418,7 +2402,7 @@ export function MutationForm({
               aria-current={index === stepIndex ? "step" : undefined}
               data-complete={index <= farthestStep || undefined}
               onClick={() => goToStep(index)}
-              className="workspace-step disabled:opacity-45"
+              className="workspace-step"
             >
               <span className="workspace-step-node" aria-hidden="true">
                 {index !== stepIndex && index <= farthestStep ? (
@@ -2427,34 +2411,18 @@ export function MutationForm({
                   index + 1
                 )}
               </span>
-              <span className="min-w-0">
-                <span
-                  className="block text-[.62rem] font-bold tracking-[.12em] text-muted uppercase"
-                  aria-hidden="true"
-                >
-                  {String(index + 1).padStart(2, "0")}
-                </span>
-                <span
-                  className={cn(
-                    "mt-1 block truncate text-sm",
-                    index === stepIndex
-                      ? "font-semibold text-ink"
-                      : "font-medium text-muted",
-                  )}
-                >
-                  {step.title}
-                </span>
-              </span>
+              <span className="workspace-step-label">{step.title}</span>
             </button>
           ))}
         </nav>
       ) : null}
       <form
-        className={`mt-5 grid gap-x-5 gap-y-5 sm:grid-cols-2 ${
+        className={cn(
+          "grid min-w-0 grid-cols-1 gap-5 @min-[40rem]:grid-cols-12",
           variant === "page"
-            ? "workspace-folio rounded-2xl p-4 sm:p-6"
-            : ""
-        }`}
+            ? "dashboard-form-card dashboard-form-content workspace-folio rounded-2xl"
+            : "mt-5",
+        )}
         onSubmit={(event) => {
           event.preventDefault();
           if (wizardSteps.length && !reviewStepActive) {
@@ -2465,20 +2433,20 @@ export function MutationForm({
         }}
       >
         {activeStep ? (
-          <div className="sm:col-span-2">
+          <div className="col-span-full border-b border-line pb-4">
             <p className="eyebrow text-coral">
               Step {stepIndex + 1} of {wizardSteps.length}
             </p>
-            <h3 className="mt-1 text-lg font-semibold tracking-tight">
+            <StepHeading className="mt-1 text-lg font-semibold tracking-tight">
               {activeStep.title}
-            </h3>
+            </StepHeading>
             <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
               {activeStep.description}
             </p>
           </div>
         ) : null}
         {reviewStepActive ? (
-          <div className="grid gap-0 sm:col-span-2">
+          <div className="col-span-full grid gap-0">
             {fields
               .filter((field) => !field.hidden)
               .map((field) => {
@@ -2503,7 +2471,7 @@ export function MutationForm({
                     <p className="text-[.62rem] font-bold tracking-[.1em] text-muted uppercase">
                       {field.label}
                     </p>
-                    <p className="line-clamp-4 text-sm leading-6 font-medium text-ink">
+                    <p className="line-clamp-4 min-w-0 text-sm leading-6 font-medium text-ink wrap-anywhere">
                       {reviewValue(field, values[field.key] ?? "") ||
                         "Not provided"}
                     </p>
@@ -2527,21 +2495,28 @@ export function MutationForm({
             const value =
               values[field.key] ?? (field.type === "checkbox" ? false : "");
             const wide =
-              ["textarea", "richtext", "json"].includes(field.type ?? "") ||
-              field.help ||
-              field.prominent ||
-              field.type === "media";
+              ["textarea", "richtext", "json", "media", "multiselect"].includes(field.type ?? "") ||
+              field.prominent;
             const fieldId = `workspace-${mode}-${field.key}`;
             const labelId = `${fieldId}-label`;
+            const help = mode === "edit" ? (field.editHelp ?? field.help) : field.help;
+            const helpId = help ? `${fieldId}-help` : undefined;
             return (
               <div
                 key={field.key}
-                className={`grid content-start gap-2.5 ${wide ? "sm:col-span-2" : ""}`}
+                className={cn(
+                  "grid min-w-0 content-start gap-2",
+                  wide ? "col-span-full" : {
+                    2: "@min-[40rem]:col-span-2",
+                    5: "@min-[40rem]:col-span-5",
+                    6: "@min-[40rem]:col-span-6",
+                  }[field.formSpan ?? 6],
+                )}
               >
                 <label
                   id={labelId}
                   htmlFor={fieldId}
-                  className="text-[.68rem] font-bold tracking-[.1em] text-muted uppercase"
+                  className="text-sm font-semibold text-ink"
                 >
                   {field.label}
                   {field.required ? (
@@ -2553,11 +2528,12 @@ export function MutationForm({
                 {field.type === "checkbox" ? (
                   <label
                     htmlFor={fieldId}
-                    className="workspace-control flex min-h-10 items-center gap-3 rounded-xl px-4"
+                    className="workspace-control flex min-h-11 items-center gap-3 rounded-xl px-4 text-sm"
                   >
                     <input
                       id={fieldId}
                       type="checkbox"
+                      aria-describedby={helpId}
                       checked={Boolean(value)}
                       onChange={(event) =>
                         setValues((current) => ({
@@ -2588,6 +2564,7 @@ export function MutationForm({
                   <textarea
                     id={fieldId}
                     autoFocus={variant !== "page" && index === 0}
+                    aria-describedby={helpId}
                     required={field.required}
                     value={String(value)}
                     placeholder={field.placeholder}
@@ -2597,7 +2574,7 @@ export function MutationForm({
                         [field.key]: event.target.value,
                       }))
                     }
-                    className="workspace-control min-h-32 rounded-xl p-4 text-sm font-normal"
+                    className="workspace-control min-h-32 rounded-xl p-4 text-base font-normal sm:text-sm"
                   />
                 ) : field.type === "richtext" ? (
                   <RichTextEditor
@@ -2618,6 +2595,9 @@ export function MutationForm({
                 ) : field.type === "media" ? (
                   <>
                     <WorkspaceMediaField
+                      id={fieldId}
+                      describedBy={helpId}
+                      canBrowseLibrary={permissions.includes("media.manage")}
                       field={field}
                       value={Array.isArray(value) ? value : String(value)}
                       downloadBlockedIds={
@@ -2668,57 +2648,6 @@ export function MutationForm({
                               }))
                           : undefined
                       }
-                      picker={
-                        field.media?.multiple ? (
-                          <WorkspaceMultiSelect
-                            id={fieldId}
-                            labelledBy={labelId}
-                            field={field}
-                            value={value}
-                            onChange={(nextValue) =>
-                              setValues((current) => {
-                                const next = {
-                                  ...current,
-                                  [field.key]: nextValue,
-                                };
-                                if (field.media?.downloadControl) {
-                                  const selected = Array.isArray(nextValue)
-                                    ? nextValue.map(String)
-                                    : [];
-                                  const blocked = new Set(
-                                    (Array.isArray(
-                                      current.blocked_download_media_ids,
-                                    )
-                                      ? current.blocked_download_media_ids
-                                      : []
-                                    ).map(String),
-                                  );
-                                  next.blocked_download_media_ids =
-                                    selected.filter((id) => blocked.has(id));
-                                }
-                                return next;
-                              })
-                            }
-                          />
-                        ) : (
-                          <WorkspaceSelect
-                            id={fieldId}
-                            labelledBy={labelId}
-                            field={field}
-                            value={value}
-                            autoFocus={variant !== "page" && index === 0}
-                            fallbackOption={savedOptionFor(field)}
-                            formValues={values}
-                            record={mutationRow}
-                            onChange={(nextValue) =>
-                              setValues((current) => ({
-                                ...current,
-                                [field.key]: nextValue,
-                              }))
-                            }
-                          />
-                        )
-                      }
                     />
                     {config.queryKey === "galleries" &&
                     field.key === "media_asset_ids" ? (
@@ -2768,6 +2697,7 @@ export function MutationForm({
                   <WorkspaceSelect
                     id={fieldId}
                     labelledBy={labelId}
+                    describedBy={helpId}
                     field={field}
                     value={value}
                     autoFocus={variant !== "page" && index === 0}
@@ -2780,6 +2710,7 @@ export function MutationForm({
                   <WorkspaceMultiSelect
                     id={fieldId}
                     labelledBy={labelId}
+                    describedBy={helpId}
                     field={field}
                     value={value}
                     onChange={(nextValue) =>
@@ -2792,6 +2723,7 @@ export function MutationForm({
                 ) : (
                   <input
                     id={fieldId}
+                    aria-describedby={helpId}
                     autoFocus={variant !== "page" && index === 0}
                     required={field.required}
                     type={
@@ -2806,31 +2738,33 @@ export function MutationForm({
                         [field.key]: event.target.value,
                       }))
                     }
-                    className={
-                      field.prominent
-                        ? "workspace-control min-h-11 rounded-xl px-4 text-sm font-semibold"
-                        : "workspace-control min-h-10 rounded-xl px-4 text-sm font-normal"
-                    }
+                    className={cn("workspace-control min-h-11 rounded-xl px-4 text-base sm:text-sm", field.prominent && "font-semibold")}
                   />
                 )}
-                {field.help ? (
-                  <span className="font-normal leading-5 text-muted">
-                    {field.help}
-                  </span>
+                {help ? (
+                  <p id={helpId} className="max-w-prose text-[.8125rem] leading-5 text-muted">
+                    {help}
+                  </p>
                 ) : null}
               </div>
             );
           })
         )}
-        <div
-          className={`flex flex-wrap justify-between gap-2 sm:col-span-2 ${
+        <footer
+          className={`col-span-full flex flex-wrap justify-between gap-2 ${
             variant === "page"
               ? "dashboard-action-dock"
               : "mt-4 border-t border-line/80 pt-4"
           }`}
         >
-          <div className="flex gap-2">
-            <Button type="button" size="sm" variant="outline" onClick={requestClose}>
+          <div className="flex min-w-0 flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className={variant === "page" ? "min-h-11" : undefined}
+              onClick={requestClose}
+            >
               {cancelLabel}
             </Button>
             {wizardSteps.length && stepIndex > 0 ? (
@@ -2838,6 +2772,7 @@ export function MutationForm({
                 type="button"
                 size="sm"
                 variant="ghost"
+                className={variant === "page" ? "min-h-11" : undefined}
                 onClick={() => goToStep(stepIndex - 1)}
               >
                 <ChevronLeft className="size-4" /> Back
@@ -2847,11 +2782,10 @@ export function MutationForm({
           <Button
             size="sm"
             disabled={save.isPending || busyFields.length > 0}
-            className={
-              mutation.danger
-                ? "bg-red-700 text-white hover:bg-red-800"
-                : undefined
-            }
+            className={cn(
+              variant === "page" && "ml-auto min-h-11",
+              mutation.danger && "bg-red-700 text-white hover:bg-red-800",
+            )}
           >
             {save.isPending || busyFields.length > 0 ? (
               <LoaderCircle className="size-4 animate-spin" />
@@ -2867,7 +2801,7 @@ export function MutationForm({
                 : (mutation.submitLabel ??
                   (mode === "create" ? mutation.label : "Save changes"))}
           </Button>
-        </div>
+        </footer>
       </form>
       <ConfirmDialog
         open={confirmDiscard}
@@ -2886,15 +2820,16 @@ export function MutationForm({
   );
 }
 
-type WorkspacePanel =
+type WorkspacePanel = { opener: HTMLElement | null } & (
   | { view: "details"; row: WorkspaceRow }
-  | { view: "preview"; row: WorkspaceRow; previewKind: WorkspacePreviewKind }
   | { view: "edit"; row: WorkspaceRow; mutation: WorkspaceMutation }
-  | { view: "create"; mutation: WorkspaceMutation };
+  | { view: "create"; mutation: WorkspaceMutation }
+);
 
 export function WorkspaceClient({
   config,
   headerAction,
+  embedded = false,
 }: {
   config: WorkspaceConfig;
   headerAction?: React.ReactNode;
@@ -2902,6 +2837,7 @@ export function WorkspaceClient({
   embedded?: boolean;
 }) {
   const router = useRouter();
+  const openPreview = usePublishingPreview();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
@@ -2912,17 +2848,39 @@ export function WorkspaceClient({
     mutation: WorkspaceMutation;
     row: WorkspaceRow;
   }>();
+  const table = config.key ? workspaceTables[config.key] : undefined;
+  const filterDefinitions = useMemo(() => workspaceTableFilters(config, table), [config, table]);
   const [filtersOpen, setFiltersOpen] = useState(() =>
-    (config.filters ?? []).some((filter) => searchParams.has(filter.key)),
+    filterDefinitions.some((filter) => filter.key !== "period" && searchParams.has(filter.key)),
   );
-  const [filters, setFilters] = useState<Record<string, string>>(() =>
+  const [columnsOpen, setColumnsOpen] = useState(false);
+  const filtersId = useId();
+  const columnsId = useId();
+  const [filterSelection, setFilters] = useState<WorkspaceFilters>(() =>
     Object.fromEntries(
-      (config.filters ?? [])
-        .map((filter) => [filter.key, searchParams.get(filter.key) ?? ""])
-        .filter(([, value]) => Boolean(value)),
+      filterDefinitions.map((filter) => [filter.key, searchParams.getAll(filter.key)]),
     ),
   );
-  const [sort, setSort] = useState<
+  const gridScroll = useRef<HTMLDivElement>(null);
+  const [hasHorizontalOverflow, setHasHorizontalOverflow] = useState(false);
+  const observeGridScroll = useCallback((element: HTMLDivElement | null) => {
+    gridScroll.current = element;
+    const grid = element?.querySelector("table");
+    if (!element || !grid || typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver(() => {
+      setHasHorizontalOverflow(element.scrollWidth > element.clientWidth + 1);
+    });
+    observer.observe(element);
+    observer.observe(grid);
+    return () => {
+      observer.disconnect();
+      gridScroll.current = null;
+    };
+  }, []);
+  const selectAll = useRef<HTMLInputElement>(null);
+  const [rowSelection, setRowSelection] = useState<{ scope: string; ids: string[] } | null>(null);
+  const [sortSelection, setSort] = useState<
     | {
         key: string;
         direction: "asc" | "desc";
@@ -2940,6 +2898,55 @@ export function WorkspaceClient({
     const parsed = Number(searchParams.get("page") ?? "1");
     return Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
   });
+  const user = useQuery({
+    queryKey: ["auth", "me"],
+    queryFn: () => api<User>("/api/v1/auth/me"),
+    staleTime: 60_000,
+  });
+  const permissions = user.data?.permissions ?? [];
+  const tableAuthorizationPending = Boolean(table && user.isPending);
+  const can = (permission: string) => permissions.includes(permission);
+  const visibleFilters = filterDefinitions.filter((filter) =>
+    filter.key !== "period" && (!filter.permission || can(filter.permission)),
+  );
+  const filters = useMemo(
+    () => Object.fromEntries(filterDefinitions.flatMap((filter) => {
+      if (filter.permission && !user.data?.permissions.includes(filter.permission)) return [];
+      const values = [...new Set(filterSelection[filter.key])].filter((value) => validFilterValue(filter, value));
+      return values.length ? [[filter.key, filter.multiple ? values : values.slice(-1)]] : [];
+    })),
+    [filterDefinitions, filterSelection, user.data?.permissions],
+  );
+  const columnOptions = availableTableColumns(config, table, permissions);
+  const columnPreferences = useWorkspaceColumns(table ? config.key : undefined, user.data?.id);
+  const selectedColumns = columnOptions.filter((column, index) =>
+    index === 0 || (columnPreferences.selection ? columnPreferences.selection.includes(column.key) : !column.optional),
+  );
+  const memberEmail = config.key === "members" && selectedColumns.some(({ key }) => key === "email");
+  const visibleColumns = selectedColumns
+    .filter(({ key }) => !memberEmail || key !== "email")
+    .map((column) => {
+      if (memberEmail && column.key === "full_name") {
+        return { ...column, subtitleKey: "email" };
+      }
+      return column.subtitleKey && selectedColumns.some(({ key }) => key === column.subtitleKey)
+        ? { ...column, subtitleKey: undefined }
+        : column;
+    });
+  const sortableColumns = selectedColumns.filter((column) =>
+    !config.serverPagination || config.serverPagination.sortFields?.includes(column.key),
+  );
+  const sort = sortSelection && sortableColumns.some((column) => column.key === sortSelection.key)
+    ? sortSelection
+    : undefined;
+  const organizationFilter = visibleFilters.find(({ input }) => input === "organization");
+  const organization = useQuery({
+    queryKey: ["organization", "table-filter-options"],
+    queryFn: () => api<{ id: string; name: string; unit_type: string }[]>("/api/v1/organization/units?include_inactive=true"),
+    enabled: Boolean(organizationFilter && user.data && (filtersOpen || filters[organizationFilter.key])),
+    staleTime: 60_000,
+  });
+
   const debouncedSearch = useDebouncedValue(search);
   const queryEndpoint = workspaceEndpoint(
     config,
@@ -2949,16 +2956,18 @@ export function WorkspaceClient({
     sort,
   );
 
-  const selected = panel && panel.view !== "create" ? panel.row : null;
-
   useEffect(() => {
+    if (tableAuthorizationPending) return;
     const params = new URLSearchParams(searchParams.toString());
     if (debouncedSearch.trim()) params.set("q", debouncedSearch.trim());
     else params.delete("q");
-    for (const filter of config.filters ?? []) {
-      const value = filters[filter.key];
-      if (value) params.set(filter.key, value);
-      else params.delete(filter.key);
+    for (const filter of filterDefinitions) {
+      if (filter.permission && !user.data) continue;
+      const values = filters[filter.key] ?? [];
+      const current = params.getAll(filter.key);
+      if (values.length === current.length && values.every((value, index) => value === current[index])) continue;
+      params.delete(filter.key);
+      for (const value of values) params.append(filter.key, value);
     }
     if (sort) {
       params.set("sort_by", sort.key);
@@ -2976,7 +2985,7 @@ export function WorkspaceClient({
       : pathname;
     if (next !== current) router.replace(next, { scroll: false });
   }, [
-    config.filters,
+    filterDefinitions,
     debouncedSearch,
     filters,
     page,
@@ -2984,13 +2993,10 @@ export function WorkspaceClient({
     router,
     searchParams,
     sort,
+    tableAuthorizationPending,
+    user.data,
   ]);
 
-  const user = useQuery({
-    queryKey: ["auth", "me"],
-    queryFn: () => api<User>("/api/v1/auth/me"),
-    staleTime: 60_000,
-  });
   const capabilities = useQuery({
     queryKey: ["public", "capabilities"],
     queryFn: () =>
@@ -3004,6 +3010,8 @@ export function WorkspaceClient({
   const query = useQuery({
     queryKey: [config.queryKey, "workspace", queryEndpoint],
     queryFn: () => api<unknown>(queryEndpoint),
+    enabled: !table || user.isSuccess,
+    placeholderData: table ? (previous) => previous : undefined,
   });
   const action = useMutation({
     mutationFn: async ({
@@ -3034,58 +3042,39 @@ export function WorkspaceClient({
       toast.error(error instanceof Error ? error.message : "Action failed"),
   });
 
-  const permissions = user.data?.permissions ?? [];
-  const can = (permission: string) => permissions.includes(permission);
-  const visibleFilters = useMemo(() => {
-    const filters = config.filters ?? [];
-    if (
-      config.queryKey === "events" &&
-      !(user.data?.permissions ?? []).includes("events.manage")
-    ) {
-      return filters.filter((filter) => filter.key !== "publication_status");
-    }
-    return filters;
-  }, [config.filters, config.queryKey, user.data?.permissions]);
-  const visibleColumns = useMemo(
-    () =>
-      config.columns.filter((column) => {
-        if (["slug", "media_name", "rules", "value"].includes(column.key)) {
-          return false;
-        }
-        if (column.key === "version" && config.key !== "documents") {
-          return false;
-        }
-        return true;
-      }),
-    [config.columns, config.key],
-  );
-  const cardLayout = ["cards", "media"].includes(
+  const mediaLibrary = presentation?.listVariant === "media";
+  const compactMedia = mediaLibrary && searchParams.get("view") === "list";
+  function changeMediaView(list: boolean) {
+    if (list === compactMedia) return;
+    const params = new URLSearchParams(searchParams.toString());
+    if (list) params.set("view", "list");
+    else params.delete("view");
+    window.history.replaceState(null, "", params.size ? `${pathname}?${params}` : pathname);
+  }
+
+  const cardLayout = ["cards", "editorial", "agenda", "media"].includes(
     presentation?.listVariant ?? "",
   );
-  const analyticsSnapshot =
-    presentation?.listVariant === "analytics"
-      ? analyticsSnapshotFrom(query.data)
-      : null;
-  const rows = useMemo(() => {
+  const showsTable = config.layout !== "grid" && !cardLayout &&
+    presentation?.listVariant !== "directory" &&
+    presentation?.listVariant !== "settings" &&
+    visibleColumns.length > 0;
+  const searchedRows = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    const result = rowsFrom(query.data).filter((row) => {
-      if (
-        needle &&
-        !config.serverPagination?.searchParam &&
-        !Object.values(row).some((value) =>
-          display(value).toLowerCase().includes(needle),
-        )
-      ) {
-        return false;
-      }
-      return Object.entries(filters).every(([key, expected]) => {
-        if (!expected) return true;
-        if (config.serverPagination?.filterParams?.[key]) return true;
-        return workspaceFilterMatches(row[key], expected);
-      });
+    return rowsFrom(query.data).filter((row) => {
+      if (config.key === "settings" && row.key === "site.carousel") return false;
+      return !needle || config.serverPagination?.searchParam ||
+        Object.values(row).some((value) => display(value).toLowerCase().includes(needle));
     });
-    if (!sort) return result;
-    return [...result].sort((left, right) => {
+  }, [config.key, config.serverPagination, query.data, search]);
+  const rows = useMemo(() => {
+    const result = searchedRows.filter((row) =>
+      Object.entries(filters).every(([key, expected]) =>
+        config.serverPagination?.filterParams?.[key] || expected.some((value) => workspaceFilterMatches(row[key], value)),
+      ),
+    );
+    if (!sort || config.serverPagination) return result;
+    return result.sort((left, right) => {
       const a = left[sort.key];
       const b = right[sort.key];
       const comparison =
@@ -3097,43 +3086,79 @@ export function WorkspaceClient({
             });
       return sort.direction === "asc" ? comparison : -comparison;
     });
-  }, [config.serverPagination, filters, query.data, search, sort]);
+  }, [config.serverPagination, filters, searchedRows, sort]);
 
   const serverPage = config.serverPagination ? pageResponse(query.data) : null;
   const pageCount = serverPage
     ? Math.max(1, serverPage.pages)
     : Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
+  const rowOffset =
+    ((serverPage?.page ?? currentPage) - 1) * (serverPage?.page_size ?? PAGE_SIZE);
   const visibleRows = config.serverPagination
     ? rows
-    : rows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+    : rows.slice(rowOffset, rowOffset + PAGE_SIZE);
   const recordTotal = serverPage?.total ?? rows.length;
-  useEffect(() => {
-    if (!panel) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (panel.view === "edit") {
-        setPanel({ view: "details", row: panel.row });
-        return;
-      }
-      setPanel(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [panel]);
+  const lastRowNumber = Math.max(recordTotal, rowOffset + visibleRows.length);
+  const tableUpdating = query.isPlaceholderData || search.trim() !== debouncedSearch.trim();
+  const csvExport = config.csvExport && can("members.export") ? config.csvExport : null;
+  const dataColumns = visibleColumns.slice(1);
+  const bodyColumnsWidth = dataColumns.reduce((total, column) => total + workspaceColumnWidth(column), 0);
+  const tableStyle: CSSProperties & Record<`--dashboard-${string}`, string> = {
+    "--dashboard-row-number-width": `${String(lastRowNumber).length * 0.45}rem`,
+    "--dashboard-body-columns-width": `${bodyColumnsWidth}rem`,
+    "--dashboard-data-column-count": String(Math.max(1, dataColumns.length)),
+  };
+  const selectionScope = JSON.stringify([user.data?.id, pathname, search, filters, sort, currentPage]);
+  if (rowSelection && rowSelection.scope !== selectionScope) setRowSelection(null);
+  const selectableIds = csvExport && showsTable && !tableUpdating
+    ? visibleRows.flatMap((row) => typeof row.id === "string" ? [row.id] : [])
+    : [];
+  const selectedIds = rowSelection?.scope === selectionScope
+    ? selectableIds.filter((id) => rowSelection.ids.includes(id))
+    : [];
 
-  const detailImages = useMemo(
-    () => (selected ? recordImages(selected) : []),
-    [selected],
-  );
-  const curatedDetails = useMemo(() => {
-    if (!selected || !config.detail) return null;
-    return visibleDetailEntries(
-      selected,
-      config.detail,
-      user.data?.permissions ?? [],
+  useEffect(() => {
+    if (gridScroll.current) gridScroll.current.scrollTop = 0;
+  }, [currentPage, filters, search, sort]);
+
+  function selectRows(ids: string[]) {
+    setRowSelection(ids.length ? { scope: selectionScope, ids } : null);
+  }
+  function detailFieldsFor(row: WorkspaceRow) {
+    if (!config.detail) return [];
+    const listedKeys = new Set(visibleColumns.map(({ key }) => key));
+
+    if (showsTable) {
+      visibleColumns.forEach((column, index) => {
+        if (index > 0 && column.metricKeys?.length) {
+          column.metricKeys.forEach((key) => listedKeys.add(key));
+        } else if (column.subtitleKey) {
+          listedKeys.add(column.subtitleKey);
+        }
+        if (!isEmptyValue(row[column.key])) {
+          column.representedKeys?.forEach((key) => listedKeys.add(key));
+        }
+      });
+    }
+
+    if (presentation?.listVariant === "settings") {
+      listedKeys.add("description");
+    }
+
+    return additionalDetailEntries(row, config.detail, permissions, listedKeys);
+  }
+
+  function canViewRow(row: WorkspaceRow) {
+    return Boolean(
+      (presentation?.listPreviewKind && typeof row.id === "string") ||
+      presentation?.detailHref?.(row) ||
+      config.detailHref?.(row) ||
+      detailFieldsFor(row).length,
     );
-  }, [selected, config.detail, user.data?.permissions]);
+  }
+
+  const curatedDetails = panel?.view === "details" ? detailFieldsFor(panel.row) : [];
   const detailTitleKey =
     config.detail?.titleKey ?? config.columns[0]?.key ?? "id";
   const detailNoun = config.detail?.noun ?? "Record";
@@ -3142,18 +3167,21 @@ export function WorkspaceClient({
     setPanel(null);
   }
 
-  function openDetails(row: WorkspaceRow) {
-    if (presentation?.listVariant === "analytics") return;
-    const href =
-      presentation?.viewHref?.(row) ??
-      presentation?.detailHref?.(row) ??
-      config.detailHref?.(row);
+  function openDetails(row: WorkspaceRow, trigger: HTMLElement) {
+    const opener = trigger instanceof HTMLTableRowElement
+      ? trigger.querySelector<HTMLButtonElement>('button[aria-label="View"]')
+      : trigger;
+    if (presentation?.listPreviewKind && typeof row.id === "string") {
+      openPreview({ kind: presentation.listPreviewKind, id: row.id }, opener ?? undefined);
+      return;
+    }
+    const href = presentation?.detailHref?.(row) ?? config.detailHref?.(row);
     if (href) {
       const current = `${pathname}${searchParams.toString() ? `?${searchParams.toString()}` : ""}`;
       router.push(`${href}?returnTo=${encodeURIComponent(current)}`);
       return;
     }
-    setPanel({ view: "details", row });
+    if (detailFieldsFor(row).length) setPanel({ view: "details", row, opener });
   }
 
   function openEditor(row: WorkspaceRow, mutation: WorkspaceMutation) {
@@ -3166,10 +3194,12 @@ export function WorkspaceClient({
       router.push(`${href}?returnTo=${encodeURIComponent(current)}`);
       return;
     }
-    setPanel({ view: "edit", row, mutation });
+    const opener = panel?.opener ?? document.activeElement;
+    setPanel({ view: "edit", row, mutation, opener: opener instanceof HTMLElement ? opener : null });
   }
 
   function toggleSort(key: string) {
+    setPage(1);
     setSort((current) =>
       current?.key === key
         ? { key, direction: current.direction === "asc" ? "desc" : "asc" }
@@ -3177,16 +3207,7 @@ export function WorkspaceClient({
     );
   }
 
-  function exportRecords() {
-    if (!config.exportUrl) return;
-    window.open(
-      `${API_URL}${config.exportUrl}`,
-      "_blank",
-      "noopener,noreferrer",
-    );
-  }
-
-  function openCreate() {
+  function openCreate(event: React.MouseEvent<HTMLButtonElement>) {
     if (!config.create) return;
     if (presentation?.createHref) {
       const current = `${pathname}${searchParams.toString() ? `?${searchParams.toString()}` : ""}`;
@@ -3195,7 +3216,7 @@ export function WorkspaceClient({
       );
       return;
     }
-    setPanel({ mutation: config.create, view: "create" });
+    setPanel({ mutation: config.create, view: "create", opener: event.currentTarget });
   }
 
   function runAction(mutation: WorkspaceMutation, row: WorkspaceRow) {
@@ -3203,8 +3224,8 @@ export function WorkspaceClient({
       setPendingConfirmation({ mutation, row });
       return;
     }
-    if (mutation.openMode === "panel" && mutation.previewKind) {
-      setPanel({ view: "preview", row, previewKind: mutation.previewKind });
+    if (mutation.previewKind) {
+      if (typeof row.id === "string") openPreview({ kind: mutation.previewKind, id: row.id });
       return;
     }
     if (mutation.open || mutation.openMode === "tab") {
@@ -3228,78 +3249,145 @@ export function WorkspaceClient({
     runAction(mutation, row);
   }
 
-  const selectedActions = selected
-    ? rowActionsFor(selected, config, permissions, user.data?.id, deliveryOn)
-    : null;
   const collection = collectionLabel(config.detail?.noun);
   const hasActiveQuery =
-    Boolean(search.trim()) || Object.values(filters).some(Boolean);
+    Boolean(search.trim()) || Object.keys(filters).some((key) => key !== "period");
+  const organizationOptions = (Array.isArray(organization.data) ? organization.data : []).filter((unit) => unit.unit_type !== "committee").map((unit) => ({
+    value: unit.id,
+    label: `${unit.name} · ${humanize(unit.unit_type)}`,
+  }));
   const activeFilterEntries = visibleFilters.flatMap((filter) => {
-    const value = filters[filter.key];
-    return value ? [{ key: filter.key, label: filter.label, value }] : [];
+    return (filters[filter.key] ?? []).map((value) => {
+      const label = filter.input === "organization"
+        ? organizationOptions.find((option) => option.value === value)?.label ?? "Selected organization unit"
+        : workspaceFilterLabel(filter, value);
+      return { key: filter.key, filterLabel: filter.label, label, value };
+    });
   });
+  const quickViews = (table?.views ?? []).filter((view) =>
+    visibleFilters.some((filter) => filter.key === view.filter),
+  );
+  function changeFilter(key: string, values: string[]) {
+    setPage(1);
+    setFilters((current) => ({ ...current, [key]: values }));
+  }
+
+  function toggleQuickView(key: string, value: string) {
+    const current = filters[key] ?? [];
+    changeFilter(key, current.includes(value)
+      ? current.filter((item) => item !== value)
+      : filterDefinitions.find((filter) => filter.key === key)?.multiple ? [...current, value] : [value]);
+  }
+  const compactSort = showsTable && sortableColumns.length > 0;
+  const HeadingIcon = navigationItemForPath(navigation, pathname)?.icon;
+  const exportFilters = new URLSearchParams(queryEndpoint.split("?", 2)[1]);
+  exportFilters.delete("page");
+  exportFilters.delete("page_size");
+  const selectedExportFilters = new URLSearchParams(exportFilters);
+  for (const id of selectedIds) selectedExportFilters.append("ids", id);
+  const exportAction = csvExport && (
+    <DashboardCsvExport
+      config={{ ...csvExport, endpoint: `${csvExport.endpoint}?${exportFilters}` }}
+      className="px-2.5"
+      disabled={tableUpdating}
+      description="Choose which fields to include for all records matching the current filters, across all pages."
+    />
+  );
   const actions = (
-    <div className="flex shrink-0 flex-wrap items-center gap-2">
-      {headerAction}
-      {config.exportUrl && can(config.exportPermission ?? "members.export") ? (
-        <Button size="sm" variant="ghost" onClick={exportRecords}>
-          <ArrowDownToLine className="size-4" /> Export
-        </Button>
-      ) : null}
+    <>
       {config.create && can(config.create.permission) ? (
-        <Button size="sm" onClick={openCreate}>
-          <CirclePlus className="size-4" /> {config.create.label}
+        <Button size="sm" className="min-h-11 rounded-xl px-3 text-sm" onClick={openCreate}>
+          <CirclePlus aria-hidden="true" className="size-4 shrink-0" /> {config.create.label}
         </Button>
       ) : null}
-    </div>
+      {headerAction}
+      {!showsTable && exportAction}
+    </>
   );
 
   return (
-    <div>
-      <Card className="overflow-hidden">
-        <div className="flex flex-col gap-3 border-b border-line/70 px-4 py-3 sm:flex-row sm:items-center sm:px-5">
-          {analyticsSnapshot ? (
-            <p className="min-w-0 flex-1 text-[13px] text-muted">
-              {analyticsSnapshot.generatedAt
-                ? `Snapshot as of ${display(analyticsSnapshot.generatedAt, "generated_at")}`
-                : "Association snapshot"}
-            </p>
-          ) : (
-            <label className="flex min-h-10 flex-1 items-center gap-3 rounded-full bg-ink/[.035] px-3.5">
-              <Search className="size-4 text-muted" />
-              <span className="sr-only">Search {collection}</span>
-              <input
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value);
+    <div className="grid min-w-0 gap-4">
+      {!embedded && <DashboardPageHeading icon={HeadingIcon} actions={actions}>{config.title}</DashboardPageHeading>}
+      <Card className={cn("overflow-hidden", showsTable && "dashboard-grid-card")}>
+        {embedded && (
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
+            <h2 className="text-lg font-semibold tracking-tight">{config.title}</h2>
+            <div className="dashboard-page-actions">{actions}</div>
+          </div>
+        )}
+        <div role={showsTable ? "group" : undefined} aria-label={showsTable ? "Table controls" : undefined} className="dashboard-grid-toolbar flex min-w-0 flex-wrap items-center gap-2.5 border-b border-line px-4 py-3 sm:px-5">
+          <label className="dashboard-grid-search flex min-h-10 min-w-0 basis-full items-center gap-2.5 rounded-md border border-line bg-panel px-3 focus-within:border-coral md:max-w-sm md:flex-1 md:basis-56">
+            <Search aria-hidden="true" className="size-4 shrink-0 text-muted" />
+            <span className="sr-only">Search {collection}</span>
+            <input
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setPage(1);
+              }}
+              placeholder={`Search ${collection}`}
+              className="w-full min-w-0 flex-1 bg-transparent py-2 text-sm outline-none focus-visible:outline-none"
+            />
+            {search ? (
+              <button
+                type="button"
+                className="grid size-7 place-items-center rounded-full text-muted transition hover:bg-ink/8 hover:text-ink"
+                onClick={() => {
+                  setSearch("");
                   setPage(1);
                 }}
-                placeholder={`Search ${collection}`}
-                className="w-full bg-transparent text-sm outline-none"
-              />
-              {search ? (
-                <button
-                  type="button"
-                  className="grid size-7 place-items-center rounded-full text-muted transition hover:bg-ink/8 hover:text-ink"
-                  onClick={() => {
-                    setSearch("");
-                    setPage(1);
-                  }}
-                  aria-label="Clear search"
-                >
-                  <X className="size-3.5" />
-                </button>
-              ) : null}
+                aria-label="Clear search"
+              >
+                <X className="size-3.5" />
+              </button>
+            ) : null}
+          </label>
+          {compactSort && (
+            <label className="inline-flex min-h-10 max-w-[44%] min-w-0 items-center gap-1.5 rounded-md border border-line bg-panel px-2.5 md:hidden">
+              <ArrowUpDown aria-hidden="true" className="size-3.5 shrink-0 text-muted" />
+              <span className="sr-only">Sort {collection}</span>
+              <select
+                className="min-h-9 min-w-0 bg-transparent text-xs font-semibold"
+                value={sort ? `${sort.key}:${sort.direction}` : ""}
+                onChange={(event) => {
+                  const [key, direction] = event.target.value.split(":");
+                  setSort(key ? { key, direction: direction === "desc" ? "desc" : "asc" } : undefined);
+                  setPage(1);
+                }}
+              >
+                <option value="">Sort by</option>
+                {sortableColumns.map((column) => (
+                  <optgroup key={column.key} label={column.label}>
+                    <option value={`${column.key}:asc`}>{column.label} ↑</option>
+                    <option value={`${column.key}:desc`}>{column.label} ↓</option>
+                  </optgroup>
+                ))}
+              </select>
             </label>
           )}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="dashboard-grid-controls ml-auto flex min-w-0 flex-wrap items-center gap-2 max-md:ml-0">
+            {mediaLibrary && (
+              <div role="group" aria-label="Media layout" className="flex gap-1">
+                <Button size="sm" variant={compactMedia ? "ghost" : "outline"} aria-pressed={!compactMedia}
+                  onClick={() => changeMediaView(false)} className="px-2">
+                  <LayoutGrid aria-hidden="true" className="size-4" /> Grid
+                </Button>
+                <Button size="sm" variant={compactMedia ? "outline" : "ghost"} aria-pressed={compactMedia}
+                  onClick={() => changeMediaView(true)} className="px-2">
+                  <List aria-hidden="true" className="size-4" /> List
+                </Button>
+              </div>
+            )}
             {visibleFilters.length ? (
               <Button
                 size="sm"
                 variant={
-                  filtersOpen || activeFilterEntries.length ? "outline" : "ghost"
+                  filtersOpen || activeFilterEntries.length ? "ghost" : "outline"
                 }
-                onClick={() => setFiltersOpen((value) => !value)}
+                aria-expanded={filtersOpen}
+                aria-controls={filtersOpen ? filtersId : undefined}
+                className="rounded-lg px-2.5"
+                onClick={() => { setColumnsOpen(false); setFiltersOpen((value) => !value); }}
               >
                 <Filter className="size-4" /> Filters
                 {activeFilterEntries.length ? (
@@ -3309,61 +3397,104 @@ export function WorkspaceClient({
                 ) : null}
               </Button>
             ) : null}
+            {table && showsTable && user.data?.id ? (
+              <Button
+                size="sm"
+                variant={columnsOpen ? "ghost" : "outline"}
+                aria-expanded={columnsOpen}
+                aria-controls={columnsOpen ? columnsId : undefined}
+                className="rounded-lg px-2.5"
+                onClick={() => { setFiltersOpen(false); setColumnsOpen((open) => !open); }}
+              >
+                <PanelsTopLeft aria-hidden="true" className="size-4" /> Columns
+              </Button>
+            ) : null}
             <Button
               size="sm"
               variant="ghost"
               onClick={() => query.refetch()}
               disabled={query.isFetching}
+              aria-label="Refresh"
+              title="Refresh"
+              className="rounded-lg px-2.5"
             >
               <RefreshCw
-                className={`size-4 ${query.isFetching ? "animate-spin" : ""}`}
-              />{" "}
-              Refresh
+                aria-hidden="true"
+                className={`size-4 ${query.isFetching ? "motion-safe:animate-spin" : ""}`}
+              />
+              <span className="hidden sm:inline">Refresh</span>
             </Button>
-            {actions}
+            {showsTable && exportAction}
           </div>
         </div>
 
+        {presentation?.listVariant === "agenda" && (
+          <div role="group" aria-label="Event dates" className="flex flex-wrap gap-1 border-b border-line px-3 py-2 sm:px-5">
+            {(["upcoming", "past", "all"] as const).map((period) => {
+              const active = (filters.period?.[0] ?? "upcoming") === period;
+              return (
+                <Button key={period} size="sm" variant={active ? "outline" : "ghost"} aria-pressed={active}
+                  onClick={() => changeFilter("period", period === "upcoming" ? [] : [period])}>
+                  {period === "all" ? "All events" : humanize(period)}
+                </Button>
+              );
+            })}
+          </div>
+        )}
+
         {filtersOpen && visibleFilters.length ? (
-          <div className="flex flex-wrap items-end gap-3 border-b border-line bg-ink/[.015] p-4">
-            {visibleFilters.map((filter) => (
-              <label
-                key={filter.key}
-                className="grid min-w-40 gap-1.5 text-[.65rem] font-black uppercase"
-              >
-                {filter.label}
-                <select
-                  value={filters[filter.key] ?? ""}
-                  onChange={(event) => {
-                    setPage(1);
-                    setFilters((current) => ({
-                      ...current,
-                      [filter.key]: event.target.value,
-                    }));
-                  }}
-                  className="min-h-10 rounded-lg border border-line bg-panel px-3 text-xs font-normal normal-case outline-none"
-                >
-                  <option value="">All</option>
-                  {filter.options.map((option) => (
-                    <option key={option} value={option}>
-                      {humanize(option)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setPage(1);
-                setFilters({});
-              }}
-            >
-              Clear
-            </Button>
+          <div id={filtersId} className="grid gap-3 border-b border-line bg-panel px-4 py-4 sm:px-5">
+            <div className="grid items-start gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr))]">
+              {visibleFilters.map((filter) => (
+                <WorkspaceFilterField
+                  key={filter.key}
+                  filter={filter}
+                  filters={filters}
+                  rows={searchedRows}
+                  catalog={organizationOptions}
+                  loading={filter.input === "organization" && organization.isFetching}
+                  onChange={(values) => changeFilter(filter.key, values)}
+                />
+              ))}
+            </div>
+            {(activeFilterEntries.length > 0 || organization.error) && (
+              <div className="flex flex-wrap items-center gap-2">
+                {activeFilterEntries.length > 0 && (
+                  <Button size="sm" variant="ghost" onClick={() => { setPage(1); setFilters({}); }}>
+                    Clear filters
+                  </Button>
+                )}
+                {organization.error && (
+                  <Button size="sm" variant="ghost" onClick={() => void organization.refetch()}>
+                    Retry loading units
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
         ) : null}
+
+        {columnsOpen && showsTable && user.data?.id && (
+          <WorkspaceColumnPicker
+            id={columnsId}
+            columns={columnOptions}
+            selected={selectedColumns.map((column) => column.key)}
+            onChange={(selected) => {
+              if (sort && !selected.includes(sort.key)) {
+                setSort(undefined);
+                setPage(1);
+              }
+              columnPreferences.save(selected);
+            }}
+            onReset={() => {
+              if (sort && columnOptions.some((column) => column.key === sort.key && column.optional)) {
+                setSort(undefined);
+                setPage(1);
+              }
+              columnPreferences.save(null);
+            }}
+          />
+        )}
 
         {hasActiveQuery ? (
           <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
@@ -3373,7 +3504,7 @@ export function WorkspaceClient({
             {search.trim() ? (
               <button
                 type="button"
-                className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-paper px-3 text-[.68rem] font-bold"
+                className="inline-flex min-h-8 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-xs font-semibold [overflow-wrap:anywhere]"
                 onClick={() => {
                   setSearch("");
                   setPage(1);
@@ -3385,15 +3516,13 @@ export function WorkspaceClient({
             ) : null}
             {activeFilterEntries.map((filter) => (
               <button
-                key={filter.key}
+                key={`${filter.key}:${filter.value}`}
                 type="button"
-                className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-paper px-3 text-[.68rem] font-bold"
-                onClick={() => {
-                  setPage(1);
-                  setFilters((current) => ({ ...current, [filter.key]: "" }));
-                }}
+                className="inline-flex min-h-8 min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-xs font-semibold [overflow-wrap:anywhere]"
+                aria-label={`Remove ${filter.filterLabel} filter: ${filter.label}`}
+                onClick={() => changeFilter(filter.key, filters[filter.key].filter((value) => value !== filter.value))}
               >
-                {filter.label}: {humanize(filter.value)}
+                {filter.filterLabel}: {filter.label}
                 <X className="size-3" />
               </button>
             ))}
@@ -3411,15 +3540,64 @@ export function WorkspaceClient({
           </div>
         ) : null}
 
-        {query.isLoading ? (
-          <div className="grid gap-2 p-3">
-            {Array.from({ length: 6 }).map((_, index) => (
-              <div
-                key={index}
-                className="h-9 animate-pulse rounded-lg bg-ink/5"
-              />
-            ))}
+        {showsTable && !query.isLoading && !tableAuthorizationPending && !query.isError && (
+          <div
+            className="dashboard-grid-selection flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-line px-4 py-1.5 text-xs sm:px-5"
+            data-selected={selectedIds.length > 0 || undefined}
+          >
+            {selectedIds.length === 0 && quickViews.length > 0 && (
+              <div aria-label="Quick filters" role="group" className="flex min-w-0 flex-wrap items-center gap-1">
+                {quickViews.map((view) => {
+                  const active = filters[view.filter]?.includes(view.value) ?? false;
+                  return (
+                    <button
+                      key={`${view.filter}:${view.value}`}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggleQuickView(view.filter, view.value)}
+                      className={cn(
+                        "min-h-8 rounded-md border px-2.5 text-xs font-semibold transition-colors",
+                        active ? "border-coral/25 bg-coral/10 text-coral" : "border-transparent text-muted hover:bg-ink/5 hover:text-ink",
+                      )}
+                      >
+                        {view.label}
+                      </button>
+                    );
+                  })}
+                </div>
+            )}
+            <div className={cn("flex flex-wrap items-center justify-between gap-x-3 gap-y-1", !selectedIds.length && "ml-auto max-[460px]:w-full")}>
+              {selectedIds.length === 0 && visibleRows.length > 0 && hasHorizontalOverflow && (
+                <span className="inline-flex items-center gap-1">
+                  <MoveHorizontal aria-hidden="true" className="size-3.5" />
+                  Scroll for columns
+                </span>
+              )}
+              <span className="ml-auto font-semibold tabular-nums" role="status">
+                {selectedIds.length
+                  ? `${selectedIds.length} selected`
+                  : tableUpdating ? "Updating results…" :
+                    `${recordTotal.toLocaleString("en-GH")} ${recordTotal === 1 ? config.detail?.noun.toLowerCase() ?? "record" : collection}${hasActiveQuery ? " matching current filters" : " on file"}`}
+              </span>
+            </div>
+            {csvExport && selectedIds.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="ghost" onClick={() => {
+                  selectRows([]);
+                  selectAll.current?.focus({ preventScroll: true });
+                }}>Clear selection</Button>
+                <DashboardCsvExport
+                  config={{ ...csvExport, endpoint: `${csvExport.endpoint}?${selectedExportFilters}` }}
+                  label="Export selected"
+                  description={`Choose fields for the ${selectedIds.length} selected ${selectedIds.length === 1 ? "row" : "rows"}.`}
+                />
+              </div>
+            )}
           </div>
+        )}
+
+        {query.isLoading || tableAuthorizationPending ? (
+          <DashboardLoading label={`Loading ${collection}…`} />
         ) : query.error ? (
           <div className="grid place-items-center px-6 py-12 text-center">
             <span className="grid size-12 place-items-center rounded-2xl bg-ink/5 text-muted">
@@ -3435,23 +3613,6 @@ export function WorkspaceClient({
               <RefreshCw className="size-4" /> Try again
             </Button>
           </div>
-        ) : analyticsSnapshot ? (
-          analyticsSnapshot.groups.length ? (
-            <AnalyticsDashboard snapshot={analyticsSnapshot} />
-          ) : (
-            <div className="grid place-items-center px-6 py-12 text-center">
-              <span className="grid size-12 place-items-center rounded-2xl bg-ink/5 text-muted">
-                <Inbox className="size-5" />
-              </span>
-              <p className="mt-4 text-lg font-semibold tracking-tight">
-                No analytics snapshot yet
-              </p>
-              <p className="mt-2 max-w-md text-sm leading-6 text-muted">
-                Membership, publishing, and event counts will appear here when
-                the association has records to summarize.
-              </p>
-            </div>
-          )
         ) : rows.length === 0 ? (
           <div className="grid place-items-center px-6 py-12 text-center">
             <span className="grid size-12 place-items-center rounded-2xl bg-ink/5 text-muted">
@@ -3466,7 +3627,7 @@ export function WorkspaceClient({
               {hasActiveQuery
                 ? "Try a different search or clear the current filters."
                 : config.create && can(config.create.permission)
-                  ? `Create the first ${config.detail?.noun.toLowerCase() ?? "item"} to start this workspace.`
+                  ? `Create the first ${config.detail?.noun.toLowerCase() ?? "item"} to get started.`
                   : "Nothing has been added here yet."}
             </p>
             <div className="mt-5 flex flex-wrap justify-center gap-2">
@@ -3483,16 +3644,13 @@ export function WorkspaceClient({
                   Clear search and filters
                 </Button>
               ) : null}
-              {config.create && can(config.create.permission) && !hasActiveQuery ? (
-                <Button size="sm" onClick={openCreate}>
-                  <CirclePlus className="size-4" /> {config.create.label}
-                </Button>
-              ) : null}
             </div>
           </div>
         ) : presentation?.listVariant === "directory" ? (
           <div className="grid gap-3 p-3 sm:p-4 lg:grid-cols-2">
             {visibleRows.map((row, index) => {
+              const hasView = canViewRow(row);
+              const RecordSurface = hasView ? "button" : "div";
               const rowActions = rowActionsFor(
                 row,
                 config,
@@ -3509,10 +3667,10 @@ export function WorkspaceClient({
                   key={String(row.id ?? row.key ?? index)}
                   className="flex flex-col overflow-hidden rounded-xl border border-line/70 bg-paper"
                 >
-                  <button
-                    type="button"
+                  <RecordSurface
+                    type={hasView ? "button" : undefined}
                     className="flex min-w-0 flex-1 items-center gap-3 px-3 py-3 text-left"
-                    onClick={() => openDetails(row)}
+                    onClick={hasView ? (event) => openDetails(row, event.currentTarget) : undefined}
                   >
                     <DirectoryAvatar row={row} name={title} />
                     <div className="min-w-0 flex-1">
@@ -3528,7 +3686,7 @@ export function WorkspaceClient({
                               key={column.key}
                               className={
                                 statusField(column.key)
-                                  ? `inline-flex rounded-full px-2 py-0.5 text-[.62rem] font-bold ${statusClass(value)}`
+                                  ? `inline-flex rounded px-2 py-0.5 text-[.62rem] font-bold ${statusClass(value)}`
                                   : "workspace-chip"
                               }
                             >
@@ -3544,12 +3702,12 @@ export function WorkspaceClient({
                         })}
                       </div>
                     </div>
-                  </button>
+                  </RecordSurface>
                   <div className="border-t border-line/70 px-3 py-2">
                     <WorkspaceRowActions
                       actions={rowActions}
                       pending={action.isPending}
-                      onView={() => openDetails(row)}
+                      onView={hasView ? (opener) => openDetails(row, opener) : undefined}
                       onMutation={(mutation) =>
                         handleRowMutation(row, mutation)
                       }
@@ -3565,6 +3723,8 @@ export function WorkspaceClient({
         ) : presentation?.listVariant === "settings" ? (
           <div className="grid gap-3 p-3 sm:p-4 lg:grid-cols-2">
             {visibleRows.map((row, index) => {
+              const hasView = canViewRow(row);
+              const RecordSurface = hasView ? "button" : "div";
               const rowActions = rowActionsFor(
                 row,
                 config,
@@ -3580,10 +3740,10 @@ export function WorkspaceClient({
                   key={String(row.id ?? row.key ?? index)}
                   className="overflow-hidden rounded-xl border border-line/70 bg-paper"
                 >
-                  <button
-                    type="button"
-                    className="block w-full p-4 text-left transition hover:bg-ink/[.02]"
-                    onClick={() => openDetails(row)}
+                  <RecordSurface
+                    type={hasView ? "button" : undefined}
+                    className={cn("block w-full p-4 text-left", hasView && "transition hover:bg-ink/[.02]")}
+                    onClick={hasView ? (event) => openDetails(row, event.currentTarget) : undefined}
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div className="min-w-0">
@@ -3602,7 +3762,7 @@ export function WorkspaceClient({
                       </div>
                       {statusValue !== undefined ? (
                         <span
-                          className={`shrink-0 rounded-full px-2.5 py-1 text-[.62rem] font-bold ${statusClass(statusValue)}`}
+                          className={`shrink-0 rounded px-2.5 py-1 text-[.62rem] font-bold ${statusClass(statusValue)}`}
                         >
                           {row.enabled !== undefined
                             ? row.enabled
@@ -3638,12 +3798,12 @@ export function WorkspaceClient({
                         ))}
                       </dl>
                     ) : null}
-                  </button>
+                  </RecordSurface>
                   <div className="border-t border-line px-4 py-3">
                     <WorkspaceRowActions
                       actions={rowActions}
                       pending={action.isPending}
-                      onView={() => openDetails(row)}
+                      onView={hasView ? (opener) => openDetails(row, opener) : undefined}
                       onMutation={(mutation) =>
                         handleRowMutation(row, mutation)
                       }
@@ -3656,109 +3816,85 @@ export function WorkspaceClient({
               );
             })}
           </div>
-        ) : presentation?.listVariant === "timeline" ? (
-          <div className="p-3 sm:p-4">
-            <ol className="relative grid gap-3 before:absolute before:top-3 before:bottom-3 before:left-[.43rem] before:w-px before:bg-line">
-              {visibleRows.map((row, index) => {
-                const rowActions = rowActionsFor(
-                  row,
-                  config,
-                  permissions,
-                  user.data?.id,
-                  deliveryOn,
-                  presentation?.listViewReplacesActionLabel,
-                );
-                const state = row.outcome ?? row.status;
-                const title = row.action ?? row.kind ?? "Activity";
-                const context = [row.actor_name, row.resource_type]
-                  .filter(Boolean)
-                  .map(String)
-                  .join(" · ");
-                const note = row.reason ?? row.error_message;
-                const progress =
-                  typeof row.progress === "number" ? row.progress : null;
-                return (
-                  <li
-                    key={String(row.id ?? row.key ?? index)}
-                    className="relative grid grid-cols-[.9rem_minmax(0,1fr)] gap-4"
-                  >
-                    <span className="relative z-10 mt-5 size-3.5 rounded-full border-[3px] border-paper bg-coral shadow-[0_0_0_1px_var(--line)]" />
-                    <article className="overflow-hidden rounded-xl border border-line/70 bg-paper">
-                      <button
-                        type="button"
-                        className="block w-full p-4 text-left transition hover:bg-ink/[.02] sm:p-5"
-                        onClick={() => openDetails(row)}
+        ) : presentation?.listVariant === "editorial" || presentation?.listVariant === "agenda" || compactMedia ? (
+          <div className="divide-y divide-line">
+            {visibleRows.map((row, index) => {
+              const agenda = presentation?.listVariant === "agenda";
+              const eventDate = agenda ? compactDateLabel(row.start_date, "date") : null;
+              const endDate = agenda && row.end_date !== row.start_date ? compactDateLabel(row.end_date, "date") : null;
+              const eventTime = agenda && !isEmptyValue(row.start_time) ? display(row.start_time, "start_time") : null;
+              const venue = agenda && !isEmptyValue(row.venue) ? display(row.venue, "venue") : agenda && row.is_online ? "Online" : null;
+              const hasView = canViewRow(row);
+              const RecordTitle = hasView ? "button" : "span";
+              const rowActions = rowActionsFor(row, config, permissions, user.data?.id, deliveryOn);
+              const status = typeof row.status === "string" ? row.status : undefined;
+              const published = status === "published" && typeof row.published_at === "string";
+              const date = compactDateLabel(compactMedia ? row.created_at : published ? row.published_at : row.updated_at, "date");
+              const titleKey = compactMedia ? "original_filename" : "title";
+              const excerpt = agenda ? row.short_description : row.excerpt;
+              const summary = typeof excerpt === "string" && excerpt.trim();
+              return (
+                <article key={String(row.id ?? index)} className="flex min-w-0 items-start gap-3 px-4 py-3.5 sm:px-5">
+                  {compactMedia && (
+                    <span className="grid size-10 shrink-0 place-items-center rounded-md bg-panel text-muted">
+                      {recordImages(row).length ? <RecordThumbnail row={row} /> : <FileText aria-hidden="true" className="size-4" />}
+                    </span>
+                  )}
+                  {eventDate && (
+                    <div className="grid w-20 shrink-0 gap-0.5 rounded-md border border-line bg-panel px-1.5 py-2 text-center text-xs font-semibold tabular-nums sm:w-24">
+                      <span>{eventDate}</span>
+                      {endDate && <span className="font-normal text-muted">to {endDate}</span>}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <h2 className="text-sm font-semibold [overflow-wrap:anywhere]">
+                      <RecordTitle
+                        type={hasView ? "button" : undefined}
+                        className={hasView ? "text-left underline-offset-4 hover:underline" : undefined}
+                        onClick={hasView ? (event) => openDetails(row, event.currentTarget) : undefined}
                       >
-                        <div className="flex flex-wrap items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <h3 className="text-sm font-black">
-                              {humanize(String(title))}
-                            </h3>
-                            {context ? (
-                              <p className="mt-1 text-xs text-muted">
-                                {context}
-                              </p>
-                            ) : null}
-                          </div>
-                          <div className="flex items-center gap-2">
-                            {state !== undefined ? (
-                              <span
-                                className={`rounded-full px-2.5 py-1 text-[.62rem] font-bold ${statusClass(state)}`}
-                              >
-                                {displayChoice(state, "status")}
-                              </span>
-                            ) : null}
-                            {row.created_at ? (
-                              <span className="text-[.62rem] font-bold text-muted">
-                                {display(row.created_at, "created_at")}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                        {typeof note === "string" && note ? (
-                          <p className="mt-3 text-xs leading-5 text-muted">
-                            {note}
-                          </p>
-                        ) : null}
-                        {progress !== null ? (
-                          <div className="mt-4">
-                            <div className="mb-1.5 flex justify-between text-[.6rem] font-bold text-muted">
-                              <span>Progress</span>
-                              <span>{Math.round(progress)}%</span>
-                            </div>
-                            <div className="h-1.5 overflow-hidden rounded-full bg-ink/8">
-                              <span
-                                className="block h-full rounded-full bg-coral"
-                                style={{
-                                  width: `${Math.min(100, Math.max(0, progress))}%`,
-                                }}
-                              />
-                            </div>
-                          </div>
-                        ) : null}
-                      </button>
-                      <div className="border-t border-line px-4 py-3">
-                        <WorkspaceRowActions
-                          actions={rowActions}
-                          pending={action.isPending}
-                          onView={() => openDetails(row)}
-                          onMutation={(mutation) =>
-                            handleRowMutation(row, mutation)
-                          }
-                          onEdit={() => openEditor(row, rowActions.update!)}
-                          onDelete={() => runAction(rowActions.delete!, row)}
-                          compact
-                        />
-                      </div>
-                    </article>
-                  </li>
-                );
-              })}
-            </ol>
+                        {display(row[titleKey], titleKey)}
+                      </RecordTitle>
+                    </h2>
+                    {summary && <p className="mt-1 line-clamp-1 text-sm text-muted [overflow-wrap:anywhere]">{summary}</p>}
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                      {eventTime && <span>{eventTime} {typeof row.timezone === "string" && row.timezone !== "Africa/Accra" ? row.timezone : "GMT"}</span>}
+                      {venue && <span className="min-w-0 [overflow-wrap:anywhere]">{venue}</span>}
+                      {agenda && row.registered === true && <span className="workspace-table-chip bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">Registered</span>}
+                      {agenda && row.registered !== true && row.registration_required === true &&
+                        (status === "upcoming" || status === "ongoing") && (
+                          <span className="workspace-table-chip bg-coral/10 text-coral">Registration required</span>
+                        )}
+                      {agenda && typeof row.publication_status === "string" && row.publication_status !== "published" && (
+                        <span className="workspace-table-chip bg-panel text-muted">{displayChoice(row.publication_status, "status")}</span>
+                      )}
+                      {status && (!agenda || status !== "upcoming") && <span className={`workspace-table-chip ${statusClass(status)}`}>{displayChoice(status, "status")}</span>}
+                      {config.key === "announcements" && typeof row.priority === "string" && row.priority !== "normal" && (
+                        <span className={`workspace-table-chip ${statusClass(row.priority)}`}>{displayChoice(row.priority, "priority")} priority</span>
+                      )}
+                      {compactMedia && typeof row.content_type === "string" && <span>{display(row.content_type, "content_type")}</span>}
+                      {compactMedia && row.is_private === true && <span>Private</span>}
+                      {!agenda && date && <span>{compactMedia ? "Uploaded" : published ? "Published" : "Updated"} {date}</span>}
+                    </div>
+                  </div>
+                  <WorkspaceRowActions
+                    actions={rowActions}
+                    pending={action.isPending}
+                    onView={hasView ? (opener) => openDetails(row, opener) : undefined}
+                    onMutation={(mutation) => handleRowMutation(row, mutation)}
+                    onEdit={() => openEditor(row, rowActions.update!)}
+                    onDelete={() => runAction(rowActions.delete!, row)}
+                    compact
+                  />
+                </article>
+              );
+            })}
           </div>
         ) : config.layout === "grid" || cardLayout ? (
           <div className="grid gap-3 p-3 sm:grid-cols-2 sm:p-4 xl:grid-cols-3">
             {visibleRows.map((row, index) => {
+              const hasView = canViewRow(row);
+              const RecordSurface = hasView ? "button" : "div";
               const rowActions = rowActionsFor(
                 row,
                 config,
@@ -3777,10 +3913,10 @@ export function WorkspaceClient({
                   key={String(row.id ?? row.key ?? index)}
                   className="group overflow-hidden rounded-xl border border-line/70 bg-paper text-left"
                 >
-                  <button
-                    type="button"
+                  <RecordSurface
+                    type={hasView ? "button" : undefined}
                     className="w-full text-left"
-                    onClick={() => openDetails(row)}
+                    onClick={hasView ? (event) => openDetails(row, event.currentTarget) : undefined}
                   >
                     <RecordCardMedia
                       row={row}
@@ -3819,13 +3955,19 @@ export function WorkspaceClient({
                                   : column.key === "content_type" &&
                                       typeof value === "string"
                                     ? value.split("/").pop() || value
-                                    : `${column.label}: ${displayWithPersonCase(value, column.key, row)}`;
+                                    : column.key === "items" && Array.isArray(value)
+                                      ? `${value.length} ${value.length === 1 ? "image" : "images"}`
+                                      : column.dateStyle && typeof value === "string"
+                                        ? `${column.label} ${compactDateLabel(value, column.dateStyle) ?? display(value, column.key)}`
+                                        : statusField(column.key)
+                                          ? displayWithPersonCase(value, column.key, row)
+                                          : `${column.label}: ${displayWithPersonCase(value, column.key, row)}`;
                               return (
                                 <span
                                   key={column.key}
                                   className={
                                     statusField(column.key)
-                                      ? `inline-flex rounded-full px-2.5 py-1 text-[.62rem] font-bold ${statusClass(value)}`
+                                      ? `inline-flex rounded px-2.5 py-1 text-[.62rem] font-bold ${statusClass(value)}`
                                       : "workspace-chip"
                                   }
                                 >
@@ -3837,12 +3979,12 @@ export function WorkspaceClient({
                         ) : null}
                       </div>
                     </div>
-                  </button>
+                  </RecordSurface>
                   <div className="border-t border-line/70 px-3 py-2">
                     <WorkspaceRowActions
                       actions={rowActions}
                       pending={action.isPending}
-                      onView={() => openDetails(row)}
+                      onView={hasView ? (opener) => openDetails(row, opener) : undefined}
                       onMutation={(mutation) =>
                         handleRowMutation(row, mutation)
                       }
@@ -3858,6 +4000,8 @@ export function WorkspaceClient({
         ) : visibleColumns.length === 0 ? (
           <div className="grid gap-3 p-3 sm:grid-cols-2 sm:p-4 xl:grid-cols-3">
             {visibleRows.map((row, index) => {
+              const hasView = canViewRow(row);
+              const RecordSurface = hasView ? "button" : "div";
               const rowActions = rowActionsFor(
                 row,
                 config,
@@ -3871,10 +4015,10 @@ export function WorkspaceClient({
                   key={String(row.id ?? row.key ?? index)}
                   className="rounded-xl border border-line/70 bg-paper p-4 text-left"
                 >
-                  <button
-                    type="button"
+                  <RecordSurface
+                    type={hasView ? "button" : undefined}
                     className="w-full text-left"
-                    onClick={() => openDetails(row)}
+                    onClick={hasView ? (event) => openDetails(row, event.currentTarget) : undefined}
                   >
                     <span className="text-[.62rem] font-black tracking-wide text-coral uppercase">
                       {humanize(String(row.group ?? "Metric"))}
@@ -3885,12 +4029,12 @@ export function WorkspaceClient({
                     <span className="mt-2 block text-lg font-semibold">
                       {display(row.value, String(row.key ?? "value"))}
                     </span>
-                  </button>
+                  </RecordSurface>
                   <div className="mt-4 border-t border-line pt-3">
                     <WorkspaceRowActions
                       actions={rowActions}
                       pending={action.isPending}
-                      onView={() => openDetails(row)}
+                      onView={hasView ? (opener) => openDetails(row, opener) : undefined}
                       onMutation={(mutation) =>
                         handleRowMutation(row, mutation)
                       }
@@ -3904,14 +4048,42 @@ export function WorkspaceClient({
             })}
           </div>
         ) : (
-          <div className="scrollbar-subtle overflow-x-auto">
+          <div
+            ref={observeGridScroll}
+            className="dashboard-grid-scroll scrollbar-subtle"
+            role="region"
+            aria-label={`${config.title} scroll area`}
+            aria-busy={tableUpdating}
+            data-member-email={memberEmail || undefined}
+            style={tableStyle}
+            tabIndex={0}
+          >
             <table
-              className="workspace-data-table w-full min-w-[36rem] border-collapse text-left"
+              className="dashboard-data-grid dashboard-workspace-grid w-full text-left"
               aria-label={config.title}
+              role="table"
+              data-primary-only={visibleColumns.length === 1 || undefined}
             >
-              <thead>
-                <tr className="border-b border-line/70">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <DashboardRowNumberHeader className="dashboard-grid-index" />
+                  {csvExport && (
+                    <th scope="col" className="dashboard-grid-select">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all rows on this page"
+                        ref={(element) => {
+                          selectAll.current = element;
+                          if (element) element.indeterminate = selectedIds.length > 0 && selectedIds.length < selectableIds.length;
+                        }}
+                        disabled={!selectableIds.length}
+                        checked={selectableIds.length > 0 && selectedIds.length === selectableIds.length}
+                        onChange={(event) => selectRows(event.target.checked ? selectableIds : [])}
+                      />
+                    </th>
+                  )}
                   {visibleColumns.map((column, columnIndex) => {
+                    const includesEmail = columnIndex === 0 && memberEmail;
                     const sortable =
                       !config.serverPagination ||
                       Boolean(
@@ -3920,20 +4092,30 @@ export function WorkspaceClient({
                         ),
                       );
                     const sorted = sort?.key === column.key;
+                    const emailSorted = includesEmail && sort?.key === "email";
+                    const SortIcon = sorted ? (sort.direction === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown;
+                    const EmailSortIcon = emailSorted
+                      ? (sort.direction === "asc" ? ArrowUp : ArrowDown)
+                      : ArrowUpDown;
                     return (
                       <th
                         key={column.key}
                         scope="col"
+                        role="columnheader"
+                        aria-label={includesEmail ? column.label : undefined}
                         aria-sort={
-                          sorted
+                          sorted || emailSorted
                             ? sort?.direction === "asc"
                               ? "ascending"
                               : "descending"
                             : undefined
                         }
+                        style={columnIndex > 0
+                          ? { width: `calc(${workspaceColumnWidth(column)}rem + var(--grid-extra-column-width))` }
+                          : undefined}
                         className={cn(
                           "px-3 py-2",
-                          columnIndex === 0 && "w-[42%] min-w-[12rem]",
+                          columnIndex === 0 && "dashboard-grid-record",
                           column.align === "end" && "text-right",
                           (isDateField(column.key) || column.dateStyle) &&
                             "whitespace-nowrap",
@@ -3941,40 +4123,50 @@ export function WorkspaceClient({
                       >
                         {sortable ? (
                           <button
+                            type="button"
                             className={cn(
-                              "group inline-flex items-center gap-1 text-[.6rem] font-semibold tracking-[.08em] text-muted uppercase hover:text-ink",
-                              column.align === "end" && "justify-end",
+                              "inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold hover:text-ink",
+                              includesEmail ? "min-h-5" : "min-h-7",
+                              sorted ? "text-coral" : "text-muted",
                             )}
                             onClick={() => toggleSort(column.key)}
                           >
                             {column.label}
-                            <ArrowUpDown
-                              className={cn(
-                                "size-3",
-                                sorted
-                                  ? "text-ink/45"
-                                  : "opacity-0 group-hover:opacity-50",
-                              )}
-                            />
+                            <SortIcon aria-hidden="true" className={cn("size-3 shrink-0", !sorted && "opacity-55")} />
                           </button>
                         ) : (
-                          <span className="text-[.6rem] font-semibold tracking-[.08em] text-muted uppercase">
+                          <span className="text-xs font-semibold text-muted">
                             {column.label}
                           </span>
+                        )}
+                        {includesEmail && (
+                          <button
+                            type="button"
+                            className={cn(
+                              "flex min-h-5 items-center gap-1 text-[.68rem] font-medium hover:text-ink",
+                              emailSorted ? "text-coral" : "text-muted",
+                            )}
+                            onClick={() => toggleSort("email")}
+                          >
+                            Email
+                            <EmailSortIcon aria-hidden="true" className={cn("size-3 shrink-0", !emailSorted && "opacity-55")} />
+                          </button>
                         )}
                       </th>
                     );
                   })}
                   <th
                     scope="col"
-                    className="w-px px-2 py-2 text-right text-[.6rem] font-semibold tracking-[.08em] text-muted uppercase"
+                    role="columnheader"
+                    className="dashboard-grid-actions px-3 py-2 text-right text-xs font-semibold whitespace-nowrap text-muted"
                   >
                     Actions
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-line">
+              <tbody role="rowgroup">
                 {visibleRows.map((row, index) => {
+                  const hasView = canViewRow(row);
                   const rowActions = rowActionsFor(
                     row,
                     config,
@@ -3983,39 +4175,67 @@ export function WorkspaceClient({
                     deliveryOn,
                     presentation?.listViewReplacesActionLabel,
                   );
+                  const rowId = typeof row.id === "string" ? row.id : undefined;
+                  const isSelected = rowId != null && selectedIds.includes(rowId);
                   return (
                     <tr
+                      role="row"
                       key={String(row.id ?? row.key ?? index)}
-                      className="cursor-pointer transition hover:bg-ink/[.025]"
-                      onClick={() => openDetails(row)}
+                      data-selected={isSelected || undefined}
+                      className={hasView ? "cursor-pointer" : undefined}
+                      onClick={hasView ? (event) => openDetails(row, event.currentTarget) : undefined}
                     >
-                      {visibleColumns.map((column, columnIndex) => (
-                        <td
-                          key={column.key}
-                          className={cn(
-                            "px-3 py-2 text-[13px] leading-snug",
-                            columnIndex === 0 && "w-[42%] min-w-[12rem]",
-                            column.align === "end" &&
-                              "text-right tabular-nums",
-                            isDateField(column.key) || column.dateStyle
-                              ? "whitespace-nowrap"
-                              : columnIndex === 0
-                                ? "max-w-md"
-                                : "max-w-[14rem]",
+                      <DashboardRowNumber
+                        number={rowOffset + index + 1}
+                        className="dashboard-grid-index"
+                      />
+                      {csvExport && (
+                        <td className="dashboard-grid-select" onClick={(event) => event.stopPropagation()}>
+                          {rowId && (
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${display(row[visibleColumns[0].key], visibleColumns[0].key)}`}
+                              checked={isSelected}
+                              disabled={tableUpdating}
+                              onChange={(event) => selectRows(event.target.checked
+                                ? [...selectedIds, rowId]
+                                : selectedIds.filter((id) => id !== rowId))}
+                            />
                           )}
-                        >
-                          <WorkspaceTableCell
-                            column={column}
-                            row={row}
-                            isPrimary={columnIndex === 0}
-                          />
                         </td>
-                      ))}
-                      <td className="w-px px-2 py-2 text-right whitespace-nowrap">
+                      )}
+                      {visibleColumns.map((column, columnIndex) => {
+                        const primary = columnIndex === 0;
+                        const Cell = primary ? "th" : "td";
+                        const content = <WorkspaceTableCell column={column} row={row} isPrimary={primary} />;
+                        return (
+                          <Cell
+                            scope={primary ? "row" : undefined}
+                            key={column.key}
+                            className={cn(
+                              "px-3 py-3 text-[13px] leading-snug",
+                              primary && "dashboard-grid-record text-left font-normal",
+                              column.align === "end" && "text-right tabular-nums",
+                              (isDateField(column.key) || column.dateStyle) && "whitespace-nowrap",
+                            )}
+                          >
+                            {primary && hasView ? (
+                              <button type="button" className="dashboard-grid-record-link block w-full text-left"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  openDetails(row, event.currentTarget);
+                                }}>
+                                {content}
+                              </button>
+                            ) : content}
+                          </Cell>
+                        );
+                      })}
+                      <td role="cell" className="dashboard-grid-actions w-px px-3 py-2 text-right whitespace-nowrap">
                         <WorkspaceRowActions
                           actions={rowActions}
                           pending={action.isPending}
-                          onView={() => openDetails(row)}
+                          onView={hasView ? (opener) => openDetails(row, opener) : undefined}
                           onMutation={(mutation) =>
                             handleRowMutation(row, mutation)
                           }
@@ -4032,211 +4252,72 @@ export function WorkspaceClient({
           </div>
         )}
 
-        {analyticsSnapshot ? null : (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-3 py-2 text-[.65rem] text-muted">
-          <span>
-            {recordTotal} {recordTotal === 1 ? (config.detail?.noun.toLowerCase() ?? "item") : collection}
-            {hasActiveQuery ? " matching current filters" : " on file"}
-          </span>
-          {pageCount > 0 && recordTotal > 0 ? (
-            <div className="flex items-center gap-2">
-              <Button
-                size="icon"
-                variant="ghost"
-                disabled={currentPage === 1}
-                onClick={() => setPage(Math.max(1, currentPage - 1))}
-                aria-label="Previous page"
-              >
-                <ChevronLeft className="size-4" />
-              </Button>
+        {!query.isLoading && !query.isError && !tableAuthorizationPending && (
+          <div className="dashboard-grid-footer flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-2.5 text-xs text-muted sm:px-5">
+            {showsTable ? (
+              <span className="tabular-nums">{visibleRows.length > 0
+                ? `Rows ${(rowOffset + 1).toLocaleString("en-GH")}–${(rowOffset + visibleRows.length).toLocaleString("en-GH")}`
+                : "0 rows"}</span>
+            ) : (
               <span>
-                Page {currentPage} of {pageCount}
+                {recordTotal} {recordTotal === 1 ? (config.detail?.noun.toLowerCase() ?? "item") : collection}
+                {hasActiveQuery ? " matching current filters" : " on file"}
               </span>
-              <Button
-                size="icon"
-                variant="ghost"
-                disabled={currentPage === pageCount}
-                onClick={() => setPage(Math.min(pageCount, currentPage + 1))}
-                aria-label="Next page"
-              >
-                <ChevronRight className="size-4" />
-              </Button>
-            </div>
-          ) : null}
-        </div>
+            )}
+            {recordTotal > 0 && (
+              <DashboardPagination page={currentPage} pages={pageCount} onPage={setPage} label={`${config.title} pages`} />
+            )}
+          </div>
         )}
       </Card>
 
-      {panel ? (
-        <div
-          className="fixed inset-0 z-[90] grid place-items-center bg-ink/20 p-4"
-          onMouseDown={(event) => {
-            if (event.target !== event.currentTarget) return;
-            if (panel.view === "edit" || panel.view === "preview") {
-              setPanel({ view: "details", row: panel.row });
-              return;
-            }
-            closePanel();
+      {panel && (panel.view !== "details" || curatedDetails.length > 0) ? (
+        <DashboardOverlay
+          key={panel.view}
+          opener={panel.opener}
+          label={panel.view === "details" ? `${detailNoun} details` : panel.mutation.label}
+          className={cn(
+            "fixed inset-0 m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] rounded-2xl border border-line bg-paper p-0 text-ink shadow-2xl backdrop:bg-black/45",
+            panel.view === "details" ? "max-w-xl overflow-hidden" : "max-w-2xl overflow-y-auto overscroll-contain",
+          )}
+          onClose={(dialog) => {
+            if (panel.view === "details") closePanel();
+            else dialog.querySelector<HTMLButtonElement>("[data-workspace-form-close]")?.click();
           }}
-          role="presentation"
         >
-          <section
-            className={`flex max-h-[90vh] w-full flex-col overflow-hidden rounded-3xl border border-line bg-paper shadow-2xl ${
-              panel.view === "preview" ? "max-w-4xl" : "max-w-2xl"
-            }`}
-            onMouseDown={(event) => event.stopPropagation()}
-            aria-label={
-              panel.view === "details"
-                ? `${detailNoun} details`
-                : panel.view === "preview"
-                  ? `${detailNoun} preview`
-                  : panel.mutation.label
-            }
-            aria-modal="true"
-            role="dialog"
-          >
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-6 sm:p-8">
-              {panel.view === "details" ? (
-                selectedActions ? (
-                  <RecordDetailsView
-                    noun={detailNoun}
-                    title={
-                      detailTitleKey === "full_name" &&
-                      typeof panel.row.full_name === "string"
-                        ? formatPersonName(panel.row.full_name)
-                        : display(panel.row[detailTitleKey], detailTitleKey)
-                    }
-                    subtitle={
-                      config.detail?.subtitleKeys?.length
-                        ? config.detail.subtitleKeys
-                            .map((key) => display(panel.row[key], key))
-                            .filter((value) => value !== "Not provided")
-                            .join(" · ") || undefined
-                        : undefined
-                    }
-                    images={detailImages}
-                    heroShape={
-                      detailImages[0] &&
-                      panel.row.profile_media_id &&
-                      detailImages[0].id === String(panel.row.profile_media_id)
-                        ? "portrait"
-                        : "landscape"
-                    }
-                    entries={(curatedDetails ?? [])
-                      .map(({ field, value }) => ({
-                        key: field.key,
-                        label: field.label,
-                        value:
-                          field.key === "academic_rank" &&
-                          typeof value === "string"
-                            ? formatRankForName(
-                                typeof panel.row.full_name === "string"
-                                  ? panel.row.full_name
-                                  : undefined,
-                                value,
-                              )
-                            : field.key === "title" && typeof value === "string"
-                              ? matchCaseStyle(
-                                  typeof panel.row.full_name === "string"
-                                    ? panel.row.full_name
-                                    : [panel.row.other_name, panel.row.surname]
-                                        .filter(Boolean)
-                                        .join(" "),
-                                  value,
-                                )
-                              : value,
-                        richtext: field.format === "richtext",
-                        format: field.format,
-                      }))
-                      .filter((entry) => {
-                        if (config.detail?.hideEmpty === false) return true;
-                        if (entry.value == null || entry.value === "")
-                          return false;
-                        if (
-                          typeof entry.value === "string" &&
-                          !entry.value.trim()
-                        ) {
-                          return false;
-                        }
-                        return true;
-                      })}
-                    sections={presentation?.detailSections}
-                    primaryActions={selectedActions.primary}
-                    secondaryActions={selectedActions.secondary}
-                    canUpdate={selectedActions.canUpdate}
-                    canDelete={selectedActions.canDelete}
-                    updateLabel={selectedActions.update?.label}
-                    deleteLabel={selectedActions.delete?.label}
-                    actionPending={action.isPending}
-                    onClose={closePanel}
-                    onPrimaryAction={(item) =>
-                      handleRowMutation(panel.row, item)
-                    }
-                    onEdit={() =>
-                      openEditor(panel.row, selectedActions.update!)
-                    }
-                    onDelete={() =>
-                      runAction(selectedActions.delete!, panel.row)
-                    }
-                    ValueDisplay={ValueDisplay}
-                  />
-                ) : null
-              ) : panel.view === "preview" ? (
-                <div className="grid gap-4">
-                  <div className="flex items-start justify-between gap-4">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        setPanel({ view: "details", row: panel.row })
-                      }
-                    >
-                      <ArrowLeft className="size-4" /> Back to details
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      onClick={closePanel}
-                      aria-label="Close preview"
-                    >
-                      <X className="size-5" />
-                    </Button>
-                  </div>
-                  <WorkspacePanelPreview
-                    kind={panel.previewKind}
-                    row={panel.row}
-                    onBack={() => setPanel({ view: "details", row: panel.row })}
-                  />
-                </div>
-              ) : (
-                <MutationForm
-                  key={`${panel.view}-${panel.mutation.label}-${
-                    panel.view === "edit" ? String(panel.row.id) : "new"
-                  }`}
-                  config={config}
-                  mutation={panel.mutation}
-                  mode={panel.view === "create" ? "create" : "edit"}
-                  row={panel.view === "edit" ? panel.row : undefined}
-                  permissions={permissions}
-                  deliveryAvailable={deliveryOn}
-                  cancelLabel={
-                    panel.view === "edit" ? "Back to details" : "Cancel"
-                  }
-                  onSaved={
-                    panel.view === "edit"
-                      ? (saved) => setPanel({ view: "details", row: saved })
-                      : undefined
-                  }
-                  close={
-                    panel.view === "edit"
-                      ? () => setPanel({ view: "details", row: panel.row })
-                      : closePanel
-                  }
-                />
-              )}
+          {panel.view === "details" ? (
+            <RecordDetailsView
+              variant="dialog"
+              title={display(panel.row[detailTitleKey], detailTitleKey)}
+              entries={curatedDetails.map(({ field, value }) => ({
+                key: field.key,
+                label: field.label,
+                value: field.key === "academic_rank" || field.key === "title"
+                  ? displayWithPersonCase(value, field.key, panel.row)
+                  : value,
+                richtext: field.format === "richtext",
+                format: field.format,
+              }))}
+              onClose={closePanel}
+              ValueDisplay={ValueDisplay}
+            />
+          ) : (
+            <div className="p-4 sm:p-6">
+              <MutationForm
+                key={`${panel.view}-${panel.mutation.label}-${
+                  panel.view === "edit" ? String(panel.row.id) : "new"
+                }`}
+                config={config}
+                mutation={panel.mutation}
+                mode={panel.view === "create" ? "create" : "edit"}
+                row={panel.view === "edit" ? panel.row : undefined}
+                permissions={permissions}
+                deliveryAvailable={deliveryOn}
+                close={closePanel}
+              />
             </div>
-          </section>
-        </div>
+          )}
+        </DashboardOverlay>
       ) : null}
       <ConfirmDialog
         open={Boolean(pendingConfirmation)}

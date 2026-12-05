@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   BriefcaseBusiness,
   Building2,
+  Camera,
   Eye,
   EyeOff,
   Globe2,
@@ -13,11 +14,11 @@ import {
   LoaderCircle,
   LockKeyhole,
   Mail,
-  Phone,
   RefreshCw,
   Save,
   ShieldCheck,
   UserRound,
+  X,
 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Image from "next/image";
@@ -27,18 +28,22 @@ import { toast } from "sonner";
 import { RichTextEditor } from "@/components/dashboard/rich-text-editor";
 import { WorkspaceMediaField } from "@/components/dashboard/workspace-media-field";
 import { WorkspaceSelect } from "@/components/dashboard/workspace-client";
+import { DashboardPageHeading } from "@/components/dashboard/dashboard-page-heading";
+import { DashboardOverlay } from "@/components/dashboard/dashboard-overlay";
+import { DashboardLoading } from "@/components/dashboard/dashboard-status";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import {
   cn,
-  formatPersonName,
-  formatRankForName,
-  humanize,
+  formatDirectoryName,
   initials,
 } from "@/lib/utils";
+import { displayChoice } from "@/lib/workspace-display";
 import type { WorkspaceField } from "@/lib/workspaces";
+import { ProfileSessions } from "./profile-sessions";
 
 type User = {
+  id: string;
   full_name: string;
   email: string;
   profile_media_id: string | null;
@@ -185,7 +190,7 @@ function profileFromUser(user?: User): ProfileForm {
 }
 
 const inputClass =
-  "min-h-12 w-full rounded-xl border border-line bg-panel px-4 text-sm font-normal outline-none transition placeholder:text-muted/70 focus:border-coral/40 focus:ring-4 focus:ring-coral/10";
+  "min-h-11 w-full min-w-0 rounded-lg border border-line bg-paper px-3.5 text-base font-normal outline-none transition placeholder:text-muted/70 focus:border-coral/40 sm:text-sm";
 
 const profileUnitFields: Record<
   "school" | "college" | "department",
@@ -315,7 +320,7 @@ function FieldLabel({
     <div className="grid gap-1.5">
       <label
         htmlFor={htmlFor}
-        className="text-[.68rem] font-extrabold tracking-[.08em] text-muted uppercase"
+        className="text-sm font-medium text-ink"
       >
         {children}
       </label>
@@ -328,25 +333,20 @@ function FieldLabel({
 
 function SectionHeading({
   icon: Icon,
-  eyebrow,
   title,
   description,
 }: {
   icon: typeof UserRound;
-  eyebrow: string;
   title: string;
   description?: string;
 }) {
   return (
     <div className="flex items-start gap-3">
-      <span className="grid size-10 shrink-0 place-items-center rounded-2xl bg-coral/10 text-coral">
-        <Icon className="size-5" />
+      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-coral/10 text-coral">
+        <Icon aria-hidden="true" className="size-4" />
       </span>
-      <div>
-        <p className="text-[.68rem] font-extrabold tracking-[.08em] text-muted uppercase">
-          {eyebrow}
-        </p>
-        <p className="text-sm font-bold text-ink sm:text-base">{title}</p>
+      <div className="min-w-0 self-center">
+        <h3 className="font-semibold text-ink">{title}</h3>
         {description ? (
           <p className="mt-1 text-xs leading-5 text-muted">{description}</p>
         ) : null}
@@ -380,8 +380,12 @@ export function ProfileClient() {
   const [savingExecutive, setSavingExecutive] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
   const [tab, setTab] = useState<ProfileTab | null>(null);
+  const [photoOpener, setPhotoOpener] = useState<HTMLButtonElement | null>(null);
 
-  const profile = profileDraft ?? profileFromUser(user.data);
+  const savedProfile = profileFromUser(user.data);
+  const profile = profileDraft ?? savedProfile;
+  const profileChanged = (Object.keys(savedProfile) as Array<keyof ProfileForm>)
+    .some((key) => profile[key] !== savedProfile[key]);
   const publicExecutiveProfile =
     executiveDraft ?? executiveFormFromProfile(executiveProfile.data);
   const appointmentMeta = executiveProfile.data;
@@ -391,11 +395,8 @@ export function ProfileClient() {
   );
   const executiveRequired =
     search.get("executive") === "required" || mustCompleteExecutiveProfile;
-  const displayName = formatPersonName(user.data?.full_name ?? "");
-  const displayRank = formatRankForName(
-    user.data?.full_name,
-    user.data?.academic_rank,
-  );
+  const displayName = formatDirectoryName(user.data?.full_name ?? "");
+  const displayRank = user.data?.academic_rank ? displayChoice(user.data.academic_rank, "academic_rank") : "";
 
   let defaultTab: ProfileTab = "account";
   if (
@@ -403,7 +404,7 @@ export function ProfileClient() {
     search.get("password") === "required"
   ) {
     defaultTab = "security";
-  } else if (hasLeadership || executiveRequired || isExecutiveRole) {
+  } else if (executiveRequired) {
     defaultTab = "leadership";
   }
 
@@ -434,6 +435,7 @@ export function ProfileClient() {
       });
       queryClient.setQueryData(["auth", "me"], updated);
       await queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
+      setPhotoOpener(null);
       toast.success("Profile photo updated");
       if (
         !updated.must_complete_executive_profile &&
@@ -455,6 +457,7 @@ export function ProfileClient() {
 
   async function saveProfile(event: React.FormEvent) {
     event.preventDefault();
+    if (!profileChanged || savingProfile || savingPhoto) return;
     setSavingProfile(true);
     try {
       const updated = await api<User>("/api/v1/auth/profile", {
@@ -470,7 +473,7 @@ export function ProfileClient() {
         },
       });
       queryClient.setQueryData(["auth", "me"], updated);
-      setProfileDraft(undefined);
+      setProfileDraft((draft) => draft === profileDraft ? undefined : draft);
       await queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
       toast.success("Profile updated");
     } catch (error) {
@@ -497,7 +500,10 @@ export function ProfileClient() {
       setCurrent("");
       setPassword("");
       setConfirm("");
-      await queryClient.invalidateQueries({ queryKey: ["auth", "me"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["auth", "me"] }),
+        queryClient.invalidateQueries({ queryKey: ["auth", "sessions"] }),
+      ]);
       toast.success("Password updated");
       if (
         search.get("password") === "required" ||
@@ -539,7 +545,7 @@ export function ProfileClient() {
         },
       );
       queryClient.setQueryData(["auth", "executive-profile"], updated);
-      setExecutiveDraft(undefined);
+      setExecutiveDraft((draft) => draft === executiveDraft ? undefined : draft);
       await Promise.all([
         queryClient.invalidateQueries({
           queryKey: ["auth", "executive-profile"],
@@ -573,14 +579,15 @@ export function ProfileClient() {
     }));
   }
 
-  const tabs: Array<{ id: ProfileTab; label: string; show: boolean }> = [
-    { id: "account", label: "Account", show: true },
+  const tabs: Array<{ id: ProfileTab; label: string; icon: typeof UserRound; show: boolean }> = [
+    { id: "account", label: "Account", icon: IdCard, show: true },
     {
       id: "leadership",
       label: "Public leadership",
+      icon: Globe2,
       show: hasLeadership || isExecutiveRole || executiveRequired,
     },
-    { id: "security", label: "Security", show: true },
+    { id: "security", label: "Security", icon: ShieldCheck, show: true },
   ];
   const visibleTabs = tabs.filter((item) => item.show);
 
@@ -593,14 +600,8 @@ export function ProfileClient() {
     );
   }
 
-  if (user.isPending || (Boolean(user.data) && executiveProfile.isPending)) {
-    return (
-      <div className="grid gap-6" aria-busy="true" aria-live="polite">
-        <span className="sr-only">Loading your profile</span>
-        <div className="h-28 animate-pulse rounded-3xl bg-ink/5" />
-        <div className="h-[34rem] animate-pulse rounded-3xl border border-line bg-panel" />
-      </div>
-    );
+  if (user.isPending) {
+    return <DashboardLoading label="Loading your profile…" />;
   }
 
   if (user.isError || !user.data) {
@@ -608,9 +609,9 @@ export function ProfileClient() {
       <div className="grid min-h-80 place-items-center rounded-3xl border border-line bg-panel p-8 text-center">
         <div className="max-w-md">
           <AlertTriangle className="mx-auto size-8 text-coral" />
-          <h2 className="mt-4 text-xl font-black text-ink">
+          <h1 className="mt-4 text-xl font-black text-ink">
             Profile unavailable
-          </h2>
+          </h1>
           <p className="mt-2 text-sm leading-6 text-muted">
             We could not load your account details. Check your connection and
             try again.
@@ -629,7 +630,10 @@ export function ProfileClient() {
   }
 
   return (
-    <div className="grid gap-5">
+    <div className="grid min-w-0 gap-4">
+      <DashboardPageHeading icon={UserRound}>
+        Profile
+      </DashboardPageHeading>
       {user.data?.must_change_password ? (
         <div
           className="flex items-start gap-4 rounded-2xl border border-gold/40 bg-gold/10 p-5"
@@ -691,84 +695,47 @@ export function ProfileClient() {
         </div>
       ) : null}
 
-      <section className="overflow-hidden rounded-3xl border border-line bg-panel shadow-[0_16px_48px_rgba(23,43,69,.06)]">
-        <div className="relative overflow-hidden bg-[linear-gradient(135deg,#102a46_0%,#1f5f99_55%,#2f7ab8_100%)] px-6 py-8 text-white sm:px-8 sm:py-10">
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-0 opacity-30"
-            style={{
-              backgroundImage:
-                "radial-gradient(circle at 18% 20%, rgba(255,255,255,.28), transparent 34%), radial-gradient(circle at 88% 12%, rgba(240,196,116,.35), transparent 28%)",
-            }}
-          />
-          <div className="relative grid gap-6 lg:grid-cols-[auto_1fr] lg:items-end">
-            <div className="relative size-28 shrink-0 overflow-hidden rounded-[1.75rem] border-4 border-white/25 bg-white/10 shadow-2xl sm:size-36">
-              {user.data?.profile_media_id ? (
-                <Image
-                  fill
-                  unoptimized
-                  alt={`Profile photo for ${displayName || "member"}`}
-                  className="object-cover"
-                  sizes="144px"
-                  src={`/api/v1/media/${user.data.profile_media_id}/content`}
-                />
-              ) : (
-                <span className="grid h-full place-items-center text-3xl font-black text-gold sm:text-4xl">
-                  {initials(user.data?.full_name ?? "UG")}
+      <section className="dashboard-overview-banner profile-identity relative overflow-hidden rounded-xl border border-white/10" aria-label="Member identity">
+        <div className="relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-4 px-4 py-5 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-5 sm:px-6">
+          <div className="relative grid size-16 shrink-0 place-items-center overflow-hidden rounded-xl border border-white/25 bg-white/10 sm:size-20">
+            {user.data.profile_media_id ? (
+              <Image fill unoptimized alt="" sizes="80px" className="object-cover" src={`/api/v1/media/${user.data.profile_media_id}/content`} />
+            ) : (
+              <span className="text-2xl font-semibold text-gold">
+                {initials([user.data.other_name, user.data.surname].filter(Boolean).join(" ") || displayName || "UG")}
+              </span>
+            )}
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-xl font-semibold tracking-tight wrap-anywhere sm:text-3xl">
+              {displayName || user.data.full_name}
+            </h2>
+            {displayRank ? <p className="mt-1 text-sm text-white/80">{displayRank}</p> : null}
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {user.data.roles.map((role) => (
+                <span key={role} className="rounded bg-white/12 px-2 py-1 text-xs font-medium text-white/95">{displayChoice(role, "role")}</span>
+              ))}
+              {appointmentMeta ? (
+                <span className="rounded bg-gold/20 px-2 py-1 text-xs font-medium text-gold">
+                  {displayChoice(appointmentMeta.position, "position")}{appointmentMeta.is_acting ? " · Acting" : ""}
                 </span>
-              )}
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                {(user.data?.roles ?? []).map((role) => (
-                  <span
-                    key={role}
-                    className="rounded-full bg-white/12 px-3 py-1 text-[.62rem] font-bold tracking-wide text-white/95 backdrop-blur"
-                  >
-                    {humanize(role)}
-                  </span>
-                ))}
-                {appointmentMeta ? (
-                  <span className="rounded-full bg-gold/20 px-3 py-1 text-[.62rem] font-bold tracking-wide text-gold">
-                    {appointmentMeta.position}
-                    {appointmentMeta.is_acting ? " · Acting" : ""}
-                  </span>
-                ) : null}
-              </div>
-              <h3 className="mt-3 text-2xl font-black tracking-tight sm:text-4xl">
-                {displayName || "Loading profile…"}
-              </h3>
-              {displayRank ? (
-                <p className="mt-1 text-sm font-semibold text-white/80 sm:text-base">
-                  {displayRank}
-                </p>
               ) : null}
-              <div className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-sm text-white/80">
-                {user.data?.email ? (
-                  <span className="inline-flex min-w-0 items-center gap-2 break-all">
-                    <Mail className="size-4 shrink-0 opacity-80" />
-                    {user.data.email}
-                  </span>
-                ) : null}
-                {user.data?.staff_id ? (
-                  <span className="inline-flex items-center gap-2">
-                    <IdCard className="size-4 shrink-0 opacity-80" />
-                    Staff ID {user.data.staff_id}
-                  </span>
-                ) : null}
-                {user.data?.phone_number ? (
-                  <span className="inline-flex items-center gap-2">
-                    <Phone className="size-4 shrink-0 opacity-80" />
-                    {user.data.phone_number}
-                  </span>
-                ) : null}
-              </div>
             </div>
           </div>
+          <Button
+            type="button"
+            className="col-span-2 w-full border border-white/25 bg-white/10 text-white shadow-none hover:translate-y-0 hover:bg-white/20 sm:col-span-1 sm:w-auto"
+            disabled={savingProfile || savingExecutive}
+            onClick={(event) => setPhotoOpener(event.currentTarget)}
+          >
+            <Camera aria-hidden="true" className="size-4" /> Change photo
+          </Button>
         </div>
+      </section>
 
+      <div className="grid min-w-0 gap-4">
         <div
-          className="flex flex-wrap gap-2 border-b border-line bg-ink/[.02] px-4 py-3 sm:px-6"
+          className="flex min-w-0 flex-wrap gap-1 rounded-xl border border-line bg-paper p-1.5"
           role="tablist"
           aria-label="Profile sections"
         >
@@ -778,13 +745,14 @@ export function ProfileClient() {
               key={item.id}
               type="button"
               role="tab"
+              aria-label={item.label}
               aria-selected={activeTab === item.id}
               aria-controls={`profile-panel-${item.id}`}
               tabIndex={activeTab === item.id ? 0 : -1}
               className={cn(
-                "rounded-full px-4 py-2 text-xs font-bold outline-none transition focus-visible:ring-2 focus-visible:ring-coral/45 focus-visible:ring-offset-2",
+                "inline-flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg px-2 text-sm font-semibold transition-colors sm:flex-none sm:px-4",
                 activeTab === item.id
-                  ? "bg-ink text-paper shadow-sm"
+                  ? "bg-coral/12 text-coral"
                   : "text-muted hover:bg-ink/5 hover:text-ink",
               )}
               onClick={() => setTab(item.id)}
@@ -806,7 +774,10 @@ export function ProfileClient() {
                 }
               }}
             >
-              {item.label}
+              <item.icon aria-hidden="true" className="hidden size-4 shrink-0 sm:block" />
+              {item.id === "leadership" ? (
+                <><span className="sm:hidden">Leadership</span><span className="hidden sm:inline">{item.label}</span></>
+              ) : item.label}
             </button>
           ))}
         </div>
@@ -816,48 +787,44 @@ export function ProfileClient() {
             id="profile-panel-account"
             role="tabpanel"
             aria-labelledby="profile-tab-account"
-            className="grid gap-0 lg:grid-cols-[minmax(16rem,0.9fr)_1.1fr]"
+            className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(15rem,20rem)]"
           >
-            <div className="border-b border-line p-6 sm:p-8 lg:border-r lg:border-b-0">
-              <SectionHeading
-                icon={UserRound}
-                eyebrow="Portrait"
-                title="Update your photo"
-              />
-              <div className="mt-5">
-                <WorkspaceMediaField
-                  field={hasLeadership ? profilePhotoField : memberPhotoField}
-                  value={user.data?.profile_media_id ?? ""}
-                  onChange={(value) => {
-                    void saveProfilePhoto(value);
-                  }}
-                />
-                <p
-                  className="mt-2 min-h-5 text-xs text-muted"
-                  aria-live="polite"
-                >
-                  {savingPhoto ? "Saving your new profile photo…" : ""}
-                </p>
-              </div>
-              <div className="mt-6 flex items-start gap-3 rounded-2xl border border-line bg-ink/[.02] p-4">
-                <ShieldCheck className="mt-0.5 size-5 shrink-0 text-emerald-600 dark:text-emerald-300" />
-                <p className="text-xs leading-5">
-                  <b className="block text-ink">Protected account</b>
-                  <span className="text-muted">
-                    Secure sessions and role-based access keep your workspace
-                    private.
-                  </span>
-                </p>
-              </div>
-            </div>
-
-            <form className="grid gap-6 p-6 sm:p-8" onSubmit={saveProfile}>
+            <form className="workspace-folio grid min-w-0 gap-6 p-4 sm:p-6" aria-label="Account details" onSubmit={saveProfile}>
               <SectionHeading
                 icon={IdCard}
-                eyebrow="Identity"
-                title="Name and contact details"
+                title="Personal details"
               />
               <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-2">
+                  <FieldLabel htmlFor="profile-other-name">
+                    Other names
+                  </FieldLabel>
+                  <input
+                    id="profile-other-name"
+                    name="given-name"
+                    autoComplete="given-name"
+                    className={inputClass}
+                    required
+                    value={profile.other_name}
+                    onChange={(event) =>
+                      updateProfile({ other_name: event.target.value })
+                    }
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <FieldLabel htmlFor="profile-surname">Surname</FieldLabel>
+                  <input
+                    id="profile-surname"
+                    name="family-name"
+                    autoComplete="family-name"
+                    className={inputClass}
+                    required
+                    value={profile.surname}
+                    onChange={(event) =>
+                      updateProfile({ surname: event.target.value })
+                    }
+                  />
+                </div>
                 <div className="grid gap-2">
                   <FieldLabel htmlFor="profile-title">Title</FieldLabel>
                   <select
@@ -903,63 +870,7 @@ export function ProfileClient() {
                     <option value="Female">Female</option>
                   </select>
                 </div>
-                <div className="grid gap-2">
-                  <FieldLabel htmlFor="profile-other-name">
-                    Other names
-                  </FieldLabel>
-                  <input
-                    id="profile-other-name"
-                    name="given-name"
-                    autoComplete="given-name"
-                    className={inputClass}
-                    required
-                    value={profile.other_name}
-                    onChange={(event) =>
-                      updateProfile({ other_name: event.target.value })
-                    }
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <FieldLabel htmlFor="profile-surname">Surname</FieldLabel>
-                  <input
-                    id="profile-surname"
-                    name="family-name"
-                    autoComplete="family-name"
-                    className={inputClass}
-                    required
-                    value={profile.surname}
-                    onChange={(event) =>
-                      updateProfile({ surname: event.target.value })
-                    }
-                  />
-                </div>
-                <div className="grid gap-2">
-                  <FieldLabel htmlFor="profile-rank">Academic rank</FieldLabel>
-                  <select
-                    id="profile-rank"
-                    className={inputClass}
-                    value={profile.academic_rank}
-                    onChange={(event) =>
-                      updateProfile({ academic_rank: event.target.value })
-                    }
-                  >
-                    <option value="">Select</option>
-                    {profile.academic_rank &&
-                    !ACADEMIC_RANK_OPTIONS.includes(
-                      profile.academic_rank as (typeof ACADEMIC_RANK_OPTIONS)[number],
-                    ) ? (
-                      <option value={profile.academic_rank}>
-                        {profile.academic_rank}
-                      </option>
-                    ) : null}
-                    {ACADEMIC_RANK_OPTIONS.map((rank) => (
-                      <option key={rank} value={rank}>
-                        {rank}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="grid gap-2">
+                <div className="grid gap-2 sm:col-span-2">
                   <FieldLabel htmlFor="profile-phone">Phone number</FieldLabel>
                   <input
                     id="profile-phone"
@@ -978,11 +889,36 @@ export function ProfileClient() {
               <div className="border-t border-line pt-6">
                 <SectionHeading
                   icon={Building2}
-                  eyebrow="Affiliation"
-                  title="College, school, and department"
-                  description="Choose the college first, then its school and department. Changing a parent clears the dependent selections."
+                  title="Academic affiliation"
+                  description="Select your college, school, and department."
                 />
                 <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                  <div className="grid gap-2 sm:col-span-2">
+                    <FieldLabel htmlFor="profile-rank">Academic rank</FieldLabel>
+                    <select
+                      id="profile-rank"
+                      className={inputClass}
+                      value={profile.academic_rank}
+                      onChange={(event) =>
+                        updateProfile({ academic_rank: event.target.value })
+                      }
+                    >
+                      <option value="">Select</option>
+                      {profile.academic_rank &&
+                      !ACADEMIC_RANK_OPTIONS.includes(
+                        profile.academic_rank as (typeof ACADEMIC_RANK_OPTIONS)[number],
+                      ) ? (
+                        <option value={profile.academic_rank}>
+                          {profile.academic_rank}
+                        </option>
+                      ) : null}
+                      {ACADEMIC_RANK_OPTIONS.map((rank) => (
+                        <option key={rank} value={rank}>
+                          {rank}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   {(["college", "school", "department"] as const).map(
                     (type) => {
                       const key = `${type}_id` as
@@ -998,7 +934,7 @@ export function ProfileClient() {
                         >
                           <span
                             id={labelId}
-                            className="text-[.68rem] font-extrabold tracking-[.08em] text-muted uppercase"
+                            className="text-sm font-medium text-ink"
                           >
                             {profileUnitFields[type].label}
                           </span>
@@ -1035,10 +971,18 @@ export function ProfileClient() {
                 </div>
               </div>
 
-              <div className="dashboard-action-dock profile-action-dock flex justify-end">
+              <div className="dashboard-action-dock flex flex-wrap items-center gap-2">
+                {profileChanged ? (
+                  <span className="mr-auto text-sm text-muted" role="status">Unsaved changes</span>
+                ) : null}
+                {profileChanged ? (
+                  <Button type="button" variant="ghost" disabled={savingProfile} onClick={() => setProfileDraft(undefined)}>
+                    Discard changes
+                  </Button>
+                ) : null}
                 <Button
                   type="submit"
-                  disabled={savingProfile || savingPhoto}
+                  disabled={!profileChanged || savingProfile || savingPhoto}
                   className="w-full sm:w-auto sm:min-w-40"
                 >
                   {savingProfile ? (
@@ -1046,23 +990,56 @@ export function ProfileClient() {
                   ) : (
                     <Save className="size-4" />
                   )}
-                  Save account
+                  {savingProfile ? "Saving account…" : "Save account"}
                 </Button>
               </div>
             </form>
+
+            <aside className="workspace-folio min-w-0 overflow-hidden" aria-labelledby="profile-membership-heading">
+              <div className="border-b border-line px-4 py-4 sm:px-5">
+                <h3 id="profile-membership-heading" className="font-semibold">Membership record</h3>
+              </div>
+              <dl className="divide-y divide-line px-4 sm:px-5">
+                <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 py-4">
+                  <Mail aria-hidden="true" className="row-span-2 mt-0.5 size-4 text-coral" />
+                  <dt className="text-xs font-medium text-muted">Sign-in email</dt>
+                  <dd className="mt-1 text-sm font-semibold wrap-anywhere">{user.data.email}</dd>
+                </div>
+                {user.data.staff_id ? (
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 py-4">
+                    <IdCard aria-hidden="true" className="row-span-2 mt-0.5 size-4 text-coral" />
+                    <dt className="text-xs font-medium text-muted">Staff ID</dt>
+                    <dd className="mt-1 text-sm font-semibold wrap-anywhere">{user.data.staff_id}</dd>
+                  </div>
+                ) : null}
+              </dl>
+              <p className="border-t border-line bg-panel/50 px-4 py-3 text-xs leading-5 text-muted sm:px-5">
+                Contact a portal administrator to update these details.
+              </p>
+            </aside>
           </div>
         ) : null}
 
         {activeTab === "leadership" ? (
-          hasLeadership && publicExecutiveProfile && appointmentMeta ? (
+          executiveProfile.isPending ? (
+            <div id="profile-panel-leadership" role="tabpanel" aria-labelledby="profile-tab-leadership" className="workspace-folio p-5">
+              <DashboardLoading label="Loading your leadership profile…" />
+            </div>
+          ) : hasLeadership && publicExecutiveProfile && appointmentMeta ? (
             <form
               id="profile-panel-leadership"
               role="tabpanel"
               aria-labelledby="profile-tab-leadership"
-              className="grid gap-0 lg:grid-cols-[1.15fr_.85fr]"
+              className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(15rem,20rem)]"
               onSubmit={saveExecutiveProfile}
             >
-              <div className="grid gap-8 border-b border-line p-6 sm:p-8 lg:border-r lg:border-b-0">
+              <div className="workspace-folio grid min-w-0 gap-6 p-4 sm:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <SectionHeading icon={BriefcaseBusiness} title="Leadership profile" />
+                  <Button asChild size="sm" variant="outline" className="lg:hidden">
+                    <a href="#profile-preview-heading">Preview public card</a>
+                  </Button>
+                </div>
                 <div className="grid gap-3 rounded-2xl border border-line bg-ink/[.02] p-4 sm:grid-cols-3">
                   <div>
                     <p className="text-[.68rem] font-extrabold tracking-[.08em] text-muted uppercase">
@@ -1099,49 +1076,9 @@ export function ProfileClient() {
                   </div>
                 </div>
 
-                <div className="grid gap-5">
-                  <SectionHeading
-                    icon={Globe2}
-                    eyebrow="Social profiles"
-                    title="Public social URLs"
-                    description="These links appear on your public leadership card and profile modal."
-                  />
-                  <div className="grid gap-4">
-                    {SOCIAL_FIELDS.map(({ key, label, placeholder, Icon }) => (
-                      <div
-                        key={key}
-                        className="grid gap-2 rounded-2xl border border-line bg-panel p-4"
-                      >
-                        <div className="flex items-center gap-2">
-                          <Icon className="size-4 text-coral" />
-                          <FieldLabel htmlFor={`profile-social-${key}`}>
-                            {label}
-                          </FieldLabel>
-                        </div>
-                        <input
-                          id={`profile-social-${key}`}
-                          type="url"
-                          value={publicExecutiveProfile.social_links[key] ?? ""}
-                          placeholder={placeholder}
-                          onChange={(event) =>
-                            updateExecutiveProfile({
-                              social_links: {
-                                ...publicExecutiveProfile.social_links,
-                                [key]: event.target.value,
-                              },
-                            })
-                          }
-                          className={inputClass}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
                 <div className="grid gap-5 border-t border-line pt-6">
                   <SectionHeading
                     icon={BriefcaseBusiness}
-                    eyebrow="Introduction"
                     title="Portfolio and short summary"
                   />
                   <div className="grid gap-4">
@@ -1195,27 +1132,16 @@ export function ProfileClient() {
                 <div className="grid gap-5 border-t border-line pt-6">
                   <SectionHeading
                     icon={UserRound}
-                    eyebrow="Biography"
                     title="Full public leadership biography"
                   />
-                  <div className="grid gap-2 text-xs font-bold">
-                    <span id="profile-executive-photo-label">
-                      {profilePhotoField.label}
-                    </span>
-                    <WorkspaceMediaField
-                      field={profilePhotoField}
-                      value={user.data?.profile_media_id ?? ""}
-                      onChange={(value) => {
-                        void saveProfilePhoto(value);
-                      }}
-                    />
-                    <span
-                      className="min-h-5 text-xs font-normal text-muted"
-                      aria-live="polite"
-                    >
-                      {savingPhoto ? "Saving your new profile photo…" : ""}
-                    </span>
-                  </div>
+                  {!user.data.profile_media_id ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-panel p-3">
+                      <p className="text-sm text-muted">A portrait is required for your leadership profile.</p>
+                      <Button type="button" size="sm" variant="outline" disabled={savingExecutive} onClick={(event) => setPhotoOpener(event.currentTarget)}>
+                        <Camera aria-hidden="true" className="size-4" /> Add portrait
+                      </Button>
+                    </div>
+                  ) : null}
                   <div className="grid gap-2 text-xs font-bold">
                     <label
                       id="profile-executive-biography-label"
@@ -1235,10 +1161,46 @@ export function ProfileClient() {
                   </div>
                 </div>
 
+                <div className="grid gap-4 border-t border-line pt-6">
+                  <SectionHeading
+                    icon={Globe2}
+                    title="Public links"
+                  />
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {SOCIAL_FIELDS.map(({ key, label, placeholder, Icon }) => (
+                      <div
+                        key={key}
+                        className="grid min-w-0 content-start gap-2"
+                      >
+                        <div className="flex items-center gap-2">
+                          <Icon className="size-4 text-coral" />
+                          <FieldLabel htmlFor={`profile-social-${key}`}>
+                            {label}
+                          </FieldLabel>
+                        </div>
+                        <input
+                          id={`profile-social-${key}`}
+                          type="url"
+                          value={publicExecutiveProfile.social_links[key] ?? ""}
+                          placeholder={placeholder}
+                          onChange={(event) =>
+                            updateExecutiveProfile({
+                              social_links: {
+                                ...publicExecutiveProfile.social_links,
+                                [key]: event.target.value,
+                              },
+                            })
+                          }
+                          className={inputClass}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="grid gap-5 border-t border-line pt-6">
                   <SectionHeading
                     icon={Mail}
-                    eyebrow="Public contact"
                     title="Choose what visitors can see"
                   />
                   <div className="grid gap-3 sm:grid-cols-2">
@@ -1296,7 +1258,7 @@ export function ProfileClient() {
                   </div>
                 </div>
 
-                <div className="dashboard-action-dock profile-action-dock flex justify-end">
+                <div className="dashboard-action-dock flex justify-end">
                   <Button
                     type="submit"
                     disabled={savingExecutive || savingPhoto}
@@ -1307,16 +1269,19 @@ export function ProfileClient() {
                     ) : (
                       <Save className="size-4" />
                     )}
-                    Save leadership profile
+                    {savingExecutive ? "Saving leadership profile…" : "Save leadership profile"}
                   </Button>
                 </div>
               </div>
 
-              <aside className="bg-[linear-gradient(180deg,rgb(23_43_69_/_0.03),transparent)] p-6 sm:p-8">
-                <p className="text-[.68rem] font-extrabold tracking-[.08em] text-muted uppercase">
-                  Public preview
-                </p>
-                <div className="mt-4 overflow-hidden rounded-2xl border border-line bg-paper shadow-sm">
+              <aside className="workspace-folio min-w-0 overflow-hidden lg:sticky lg:top-20" aria-labelledby="profile-preview-heading">
+                <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+                  <h3 id="profile-preview-heading" tabIndex={-1} className="scroll-mt-20 font-semibold">Public card preview</h3>
+                  <span className="workspace-table-chip bg-coral/10 text-coral">
+                    {appointmentMeta.is_public ? "Public visibility" : "Hidden visibility"}
+                  </span>
+                </header>
+                <div className="overflow-hidden">
                   <div className="relative aspect-[4/3.4] bg-ink/6">
                     {user.data?.profile_media_id ? (
                       <Image
@@ -1334,8 +1299,8 @@ export function ProfileClient() {
                     )}
                   </div>
                   <div className="p-5 text-center">
-                    <p className="text-[.68rem] font-extrabold tracking-wide text-coral uppercase">
-                      {appointmentMeta.position}
+                    <p className="text-sm font-medium text-coral">
+                      {displayChoice(appointmentMeta.position, "position")}
                     </p>
                     <h4 className="mt-2 text-base font-extrabold text-ink">
                       {displayName}
@@ -1362,26 +1327,25 @@ export function ProfileClient() {
                       ).map((field) => (
                         <span
                           key={field.key}
-                          className="rounded-full bg-ink/5 px-2.5 py-1 text-[.62rem] font-bold text-ink"
+                          className="rounded bg-ink/5 px-2.5 py-1 text-[.62rem] font-bold text-ink"
                         >
                           {field.label}
                         </span>
                       ))}
-                      {!SOCIAL_FIELDS.some(
-                        (field) =>
-                          publicExecutiveProfile.social_links[field.key],
-                      ) ? (
-                        <span className="text-[.62rem] text-muted">
-                          No social links yet
-                        </span>
-                      ) : null}
                     </div>
+                    {publicExecutiveProfile.show_email || (publicExecutiveProfile.show_phone && user.data.phone_number) ? (
+                      <dl className="mt-4 grid gap-2 border-t border-line pt-3 text-left text-xs">
+                        {publicExecutiveProfile.show_email ? (
+                          <div><dt className="text-muted">Public email</dt><dd className="mt-0.5 wrap-anywhere">{user.data.email}</dd></div>
+                        ) : null}
+                        {publicExecutiveProfile.show_phone && user.data.phone_number ? (
+                          <div><dt className="text-muted">Public phone</dt><dd className="mt-0.5 wrap-anywhere">{user.data.phone_number}</dd></div>
+                        ) : null}
+                      </dl>
+                    ) : null}
                   </div>
                 </div>
-                <p className="mt-4 text-xs leading-5 text-muted">
-                  This is how members and visitors will see your leadership card
-                  on the public website.
-                </p>
+                {executiveDraft ? <p className="border-t border-line bg-panel px-4 py-3 text-xs text-muted" role="status">Preview includes unsaved changes.</p> : null}
               </aside>
             </form>
           ) : (
@@ -1389,11 +1353,10 @@ export function ProfileClient() {
               id="profile-panel-leadership"
               role="tabpanel"
               aria-labelledby="profile-tab-leadership"
-              className="grid gap-3 p-8"
+              className="workspace-folio grid gap-3 p-5"
             >
               <SectionHeading
                 icon={BriefcaseBusiness}
-                eyebrow="Public leadership"
                 title="No active executive appointment is linked yet"
                 description="Once an administrator assigns your leadership term, you can edit social URLs, biography, portfolio, and public contact here."
               />
@@ -1406,18 +1369,16 @@ export function ProfileClient() {
             id="profile-panel-security"
             role="tabpanel"
             aria-labelledby="profile-tab-security"
-            className="p-6 sm:p-8"
+            className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(18rem,22rem)]"
           >
-            <SectionHeading
-              icon={LockKeyhole}
-              eyebrow="Password"
-              title="Update your password"
-              description="Choose a password only you know. Temporary staff-ID passwords should be replaced after first sign-in."
-            />
             <form
-              className="mt-6 grid max-w-2xl grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-2 sm:items-start"
+              className="workspace-folio grid min-w-0 grid-cols-1 gap-x-4 gap-y-5 p-4 sm:grid-cols-2 sm:items-start sm:p-6"
+              aria-label="Change password"
               onSubmit={savePassword}
             >
+              <div className="sm:col-span-2">
+                <SectionHeading icon={LockKeyhole} title="Change password" description="Changing your password signs out your other devices." />
+              </div>
               <div className="grid gap-2 sm:col-span-2">
                 <FieldLabel htmlFor="profile-current-password">
                   Current password
@@ -1455,26 +1416,22 @@ export function ProfileClient() {
                   minLength={8}
                   required
                   invalid={!passwordsMatch}
-                  describedBy="profile-password-match"
+                  describedBy={confirm ? "profile-password-match" : undefined}
                   value={confirm}
                   onChange={setConfirm}
                 />
-                <p
+                {confirm ? <p
                   id="profile-password-match"
                   className={cn(
-                    "min-h-5 text-xs",
+                    "text-xs",
                     passwordsMatch
                       ? "text-muted"
                       : "text-red-700 dark:text-red-300",
                   )}
                   role={passwordsMatch ? undefined : "alert"}
                 >
-                  {confirm && passwordsMatch
-                    ? "Passwords match"
-                    : !passwordsMatch
-                      ? "The new passwords do not match"
-                      : ""}
-                </p>
+                  {passwordsMatch ? "Passwords match" : "The new passwords do not match"}
+                </p> : null}
               </div>
               <p
                 id="profile-password-guidance"
@@ -1488,7 +1445,7 @@ export function ProfileClient() {
                 Use at least 8 characters with upper and lowercase letters and a
                 number.
               </p>
-              <div className="dashboard-action-dock profile-action-dock flex justify-end sm:col-span-2">
+              <div className="dashboard-action-dock flex justify-end sm:col-span-2">
                 <Button
                   type="submit"
                   disabled={
@@ -1510,9 +1467,37 @@ export function ProfileClient() {
                 </Button>
               </div>
             </form>
+            {!user.data.must_change_password && !mustCompleteExecutiveProfile ? (
+              <ProfileSessions userId={user.data.id} />
+            ) : null}
           </div>
         ) : null}
-      </section>
+      </div>
+
+      {photoOpener ? (
+        <DashboardOverlay
+          label="Change profile photo"
+          opener={photoOpener}
+          onClose={() => { if (!savingPhoto) setPhotoOpener(null); }}
+          className="fixed inset-0 m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-lg overflow-y-auto rounded-2xl border border-line bg-paper p-0 text-ink shadow-2xl backdrop:bg-black/45"
+        >
+          <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
+            <h2 className="font-semibold">Change profile photo</h2>
+            <Button type="button" variant="ghost" size="icon" data-initial-focus aria-label="Close photo editor" disabled={savingPhoto} onClick={() => setPhotoOpener(null)}>
+              <X aria-hidden="true" className="size-5" />
+            </Button>
+          </header>
+          <fieldset disabled={savingPhoto} className="min-w-0 p-4 sm:p-5">
+            <legend className="sr-only">Profile photo</legend>
+            <WorkspaceMediaField
+              field={hasLeadership || executiveRequired ? profilePhotoField : memberPhotoField}
+              value={user.data.profile_media_id ?? ""}
+              onChange={(value) => { void saveProfilePhoto(value); }}
+            />
+            {savingPhoto ? <p className="mt-3 text-sm text-muted" role="status">Saving profile photo…</p> : null}
+          </fieldset>
+        </DashboardOverlay>
+      ) : null}
     </div>
   );
 }

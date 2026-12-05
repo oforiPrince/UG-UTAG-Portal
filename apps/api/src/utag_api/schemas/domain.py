@@ -504,6 +504,11 @@ class NotificationView(ApiModel):
         return sanitize_html(value)
 
 
+class NotificationRecipient(ApiModel):
+    id: UUID
+    full_name: str
+
+
 class NotificationCreate(ApiModel):
     user_ids: list[UUID] = Field(min_length=1, max_length=5_000)
     category: str = Field(default="general", max_length=80)

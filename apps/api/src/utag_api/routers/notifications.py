@@ -3,7 +3,8 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.orm import load_only
 
 from utag_api.database import new_id
 from utag_api.dependencies import (
@@ -13,11 +14,12 @@ from utag_api.dependencies import (
     Principal,
     event_context,
     require_mutation_permissions,
+    require_permissions,
 )
 from utag_api.errors import ApiError
 from utag_api.models import Notification, User
 from utag_api.schemas.common import MessageResponse, Page
-from utag_api.schemas.domain import NotificationCreate, NotificationView
+from utag_api.schemas.domain import NotificationCreate, NotificationRecipient, NotificationView
 from utag_api.services.content import sanitize_html
 from utag_api.services.events import record_change
 from utag_api.services.query import paginate
@@ -43,6 +45,41 @@ async def list_notifications(
     result = await paginate(db, statement, page=page, page_size=page_size)
     return Page[NotificationView](
         items=[NotificationView.model_validate(item) for item in result.items],
+        page=result.page,
+        page_size=result.page_size,
+        total=result.total,
+        pages=result.pages,
+    )
+
+
+@router.get("/recipients", response_model=Page[NotificationRecipient])
+async def search_recipients(
+    db: DbSession,
+    _principal: Annotated[Principal, Depends(require_permissions("notifications.manage"))],
+    q: Annotated[str, Query(min_length=2, max_length=320)],
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=25)] = 25,
+) -> Page[NotificationRecipient]:
+    term = " ".join(q.split())
+    if len(term) < 2:
+        raise ApiError(422, "recipient_search_too_short", "Enter at least two characters")
+
+    name = User.title + " " + User.other_name + " " + User.surname
+    statement = (
+        select(User)
+        .options(load_only(User.id, User.title, User.other_name, User.surname, raiseload=True))
+        .where(
+            User.status == "active",
+            or_(
+                name.icontains(term, autoescape=True),
+                func.lower(User.email) == term.lower(),
+            ),
+        )
+        .order_by(User.surname, User.other_name, User.id)
+    )
+    result = await paginate(db, statement, page=page, page_size=page_size)
+    return Page[NotificationRecipient](
+        items=[NotificationRecipient.model_validate(user) for user in result.items],
         page=result.page,
         page_size=result.page_size,
         total=result.total,

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Inbox, LoaderCircle, RefreshCw, X } from "lucide-react";
+import { Inbox, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -13,13 +13,21 @@ import {
   endpointFor,
   recordImages,
 } from "@/components/dashboard/workspace-client";
+import { usePublishingPreview } from "@/components/dashboard/publishing-preview";
+import { DetailBackLink } from "@/components/dashboard/dashboard-detail-page";
 import { RecordDetailsView } from "@/components/dashboard/record-details-view";
+import { DashboardLoading } from "@/components/dashboard/dashboard-status";
+import { DashboardOverlay } from "@/components/dashboard/dashboard-overlay";
 import { Button } from "@/components/ui/button";
 import {
   ConfirmDialog,
   type ConfirmDialogState,
 } from "@/components/ui/confirm-dialog";
 import { API_URL, api } from "@/lib/api";
+import {
+  dashboardReturnTo,
+  withDashboardReturnTo,
+} from "@/lib/dashboard-paths";
 import {
   defaultDeliveryCapabilities,
   deliveryAvailable,
@@ -37,12 +45,6 @@ import { formatPersonName } from "@/lib/utils";
 
 type User = { id: string; permissions: string[] };
 
-function safeReturnTo(value: string | null, fallback: string) {
-  if (!value?.startsWith("/dashboard")) return fallback;
-  if (value.startsWith("//") || value.includes("://")) return fallback;
-  return value;
-}
-
 function recordTitle(row: WorkspaceRow, key: string) {
   const value = display(row[key], key);
   return key === "full_name" ? formatPersonName(value) : value;
@@ -58,6 +60,7 @@ export function WorkspaceRecordPage({
   recordId?: string;
 }) {
   const router = useRouter();
+  const openPreview = usePublishingPreview();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const config = workspaces[configKey];
@@ -67,7 +70,7 @@ export function WorkspaceRecordPage({
     (ConfirmDialogState & { mutation: WorkspaceMutation }) | null
   >(null);
 
-  const backHref = safeReturnTo(
+  const backHref = dashboardReturnTo(
     searchParams.get("returnTo"),
     presentation?.listHref ?? "/dashboard",
   );
@@ -153,13 +156,13 @@ export function WorkspaceRecordPage({
 
   if (!config || !presentation?.fullPage) {
     return (
-      <div className="workspace-folio mx-auto grid max-w-xl place-items-center rounded-[1.6rem] p-10 text-center sm:p-12">
+      <div className="workspace-folio grid place-items-center rounded-[1.6rem] p-10 text-center sm:p-12">
         <span className="grid size-12 place-items-center rounded-2xl bg-ink/5 text-muted">
           <Inbox className="size-5" />
         </span>
-        <h2 className="display-type mt-5 text-2xl">Page unavailable</h2>
+        <h1 className="display-type mt-5 text-2xl">Page unavailable</h1>
         <p className="mt-2 text-sm leading-6 text-muted">
-          This record page is not part of the operator workspace.
+          This record page is unavailable.
         </p>
         <Button asChild className="mt-6">
           <Link href="/dashboard">Return to dashboard</Link>
@@ -170,8 +173,8 @@ export function WorkspaceRecordPage({
 
   if (!canUseMutation(mutation) && mode !== "details" && !user.isLoading) {
     return (
-      <div className="workspace-folio mx-auto grid max-w-xl place-items-center rounded-[1.6rem] p-10 text-center sm:p-12">
-        <h2 className="display-type text-2xl">Editing is not available</h2>
+      <div className="workspace-folio grid place-items-center rounded-[1.6rem] p-10 text-center sm:p-12">
+        <h1 className="display-type text-2xl">Editing is not available</h1>
         <p className="mt-2 text-sm leading-6 text-muted">
           Your account does not have permission to change this{" "}
           {config.detail?.noun.toLowerCase() ?? "record"}.
@@ -184,28 +187,18 @@ export function WorkspaceRecordPage({
   }
 
   if (user.isLoading || (mode !== "create" && record.isLoading)) {
-    return (
-      <div
-        className="workspace-folio grid min-h-[28rem] place-items-center rounded-[1.6rem]"
-        aria-label={`Loading ${config.detail?.noun.toLowerCase() ?? "item"}`}
-      >
-        <span className="grid justify-items-center gap-3 text-sm text-muted">
-          <LoaderCircle className="size-6 animate-spin text-coral" />
-          Loading {config.detail?.noun.toLowerCase() ?? "item"}…
-        </span>
-      </div>
-    );
+    return <DashboardLoading label={`Loading ${config.detail?.noun.toLowerCase() ?? "record"}…`} />;
   }
 
   if (mode !== "create" && (record.error || !record.data)) {
     return (
-      <div className="workspace-folio mx-auto grid max-w-xl place-items-center rounded-[1.6rem] p-10 text-center sm:p-12">
+      <div className="workspace-folio grid place-items-center rounded-[1.6rem] p-10 text-center sm:p-12">
         <span className="grid size-12 place-items-center rounded-2xl bg-ink/5 text-muted">
           <Inbox className="size-5" />
         </span>
-        <h2 className="display-type mt-5 text-2xl">
+        <h1 className="display-type mt-5 text-2xl">
           This {config.detail?.noun.toLowerCase() ?? "item"} could not be loaded
-        </h2>
+        </h1>
         <p className="mt-2 text-sm leading-6 text-muted">
           It may have been removed, or your account may no longer have access.
         </p>
@@ -229,7 +222,7 @@ export function WorkspaceRecordPage({
     }
     const href =
       presentation.detailHref?.(saved) ?? `${presentation.listHref}/${id}`;
-    router.replace(`${href}?returnTo=${encodeURIComponent(backHref)}`);
+    router.replace(withDashboardReturnTo(href, backHref));
   };
 
   if (mode === "create" || mode === "edit") {
@@ -254,7 +247,11 @@ export function WorkspaceRecordPage({
           close={() =>
             router.push(
               mode === "edit" && record.data
-                ? `${presentation.detailHref?.(record.data) ?? backHref}?returnTo=${encodeURIComponent(backHref)}`
+                ? withDashboardReturnTo(
+                    presentation.detailHref?.(record.data) ??
+                      presentation.listHref,
+                    backHref,
+                  )
                 : backHref,
             )
           }
@@ -286,8 +283,8 @@ export function WorkspaceRecordPage({
       );
       return;
     }
-    if (next.openMode === "panel" && next.href) {
-      router.push(next.href(row));
+    if (next.previewKind) {
+      if (typeof row.id === "string") openPreview({ kind: next.previewKind, id: row.id });
       return;
     }
     if (next.confirm) {
@@ -304,16 +301,8 @@ export function WorkspaceRecordPage({
   }
 
   return (
-    <div className="mx-auto grid w-full max-w-5xl gap-6">
-      <Button
-        asChild
-        variant="ghost"
-        className="w-fit px-1 text-xs text-muted hover:bg-transparent hover:text-ink"
-      >
-        <Link href={backHref}>
-          <ArrowLeft className="size-4" /> Back to {config.title}
-        </Link>
-      </Button>
+    <div className="grid min-w-0 gap-3">
+      <DetailBackLink href={backHref}>Back to {config.title}</DetailBackLink>
       <RecordDetailsView
         noun={config.detail?.noun ?? "Record"}
         title={recordTitle(
@@ -329,66 +318,38 @@ export function WorkspaceRecordPage({
         entries={details}
         sections={presentation.detailSections}
         variant="page"
-        primaryActions={rowActions.primary}
-        secondaryActions={rowActions.secondary}
-        canUpdate={rowActions.canUpdate}
-        canDelete={rowActions.canDelete}
-        updateLabel={rowActions.update?.label}
-        deleteLabel={rowActions.delete?.label}
+        actions={rowActions}
         actionPending={action.isPending}
         onPrimaryAction={runMutation}
         onEdit={() => {
           const href = presentation.editHref?.(row);
-          if (href)
-            router.push(`${href}?returnTo=${encodeURIComponent(backHref)}`);
+          if (href) router.push(withDashboardReturnTo(href, backHref));
         }}
         onDelete={() => rowActions.delete && runMutation(rowActions.delete)}
         ValueDisplay={ValueDisplay}
       />
 
       {taskMutation ? (
-        <div
-          className="fixed inset-0 z-[90] grid place-items-center bg-ink/20 p-4"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget)
-              setTaskMutation(undefined);
-          }}
-          role="presentation"
+        <DashboardOverlay
+          label={taskMutation.label}
+          opener={null}
+          onClose={(dialog) => dialog.querySelector<HTMLButtonElement>("[data-workspace-form-close]")?.click()}
+          className="fixed inset-0 m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100%-1.5rem)] max-w-2xl overflow-y-auto overscroll-contain rounded-2xl border border-line bg-paper p-4 text-ink shadow-2xl backdrop:bg-black/45 sm:p-6"
         >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-label={taskMutation.label}
-            className="max-h-[min(46rem,calc(100dvh-2rem))] w-full max-w-2xl overflow-y-auto rounded-[1.5rem] border border-line bg-paper p-6 shadow-2xl sm:p-8"
-          >
-            <div className="flex justify-end">
-              <Button
-                size="icon"
-                variant="ghost"
-                aria-label="Close task"
-                onClick={() => setTaskMutation(undefined)}
-              >
-                <X className="size-4" />
-              </Button>
-            </div>
-            <MutationForm
-              config={config}
-              mutation={taskMutation}
-              mode="edit"
-              row={row}
-              permissions={permissions}
-              deliveryAvailable={deliveryAvailable(
-                capabilities.data ?? defaultDeliveryCapabilities,
-              )}
-              showCloseButton={false}
-              close={() => setTaskMutation(undefined)}
-              onSaved={() => {
-                setTaskMutation(undefined);
-                void record.refetch();
-              }}
-            />
-          </section>
-        </div>
+          <MutationForm
+            config={config}
+            mutation={taskMutation}
+            mode="edit"
+            row={row}
+            permissions={permissions}
+            deliveryAvailable={deliveryAvailable(capabilities.data ?? defaultDeliveryCapabilities)}
+            close={() => setTaskMutation(undefined)}
+            onSaved={() => {
+              setTaskMutation(undefined);
+              void record.refetch();
+            }}
+          />
+        </DashboardOverlay>
       ) : null}
 
       <ConfirmDialog

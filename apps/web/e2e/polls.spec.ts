@@ -49,6 +49,7 @@ async function installPollMocks(page: Page, organizer = false, liveResults = fal
     generated_at: new Date().toISOString(),
     named_voters: null,
   };
+  let pollPages = 1;
   let socket: WebSocketRoute | undefined;
   const messages: string[] = [];
   const requests: { method: string; path: string; body: unknown }[] = [];
@@ -108,7 +109,14 @@ async function installPollMocks(page: Page, organizer = false, liveResults = fal
     } else if (path === `/api/v1/polls/${pollId}`) {
       response = { ...poll, server_now: new Date().toISOString() };
     } else if (path === "/api/v1/polls") {
-      response = { items: [poll], page: 1, page_size: 12, total: 1, pages: 1 };
+      const pollPage = Number(url.searchParams.get("page") ?? "1");
+      response = {
+        items: pollPage <= pollPages ? [poll] : [],
+        page: pollPage,
+        page_size: 12,
+        total: pollPages === 1 ? 1 : 13,
+        pages: pollPages,
+      };
     } else {
       response = { items: [], page: 1, page_size: 30, total: 0, pages: 0 };
     }
@@ -117,6 +125,9 @@ async function installPollMocks(page: Page, organizer = false, liveResults = fal
   return {
     requests,
     messages,
+    setPollPages: (pages: number) => {
+      pollPages = pages;
+    },
     updateResults: (count = 49, notify = true) => {
       results = { ...results, response_count: count, turnout_percent: count / 120 * 100, generated_at: new Date().toISOString(), options: results.options.map((option, index) => ({ ...option, votes: index ? 12 : count - 12, percent: (index ? 12 : count - 12) / count * 100 })) };
       if (notify) socket?.send(JSON.stringify({ type: "poll.vote.cast", topic: `poll:${pollId}:results`, aggregate_id: pollId }));
@@ -132,8 +143,11 @@ test("a member submits a confidential final ballot on mobile without fetching hi
   await page.goto(`/dashboard/polls/${pollId}`);
   await expect(page.getByText(INDUSTRIAL_ACTION_TEMPLATE.question, { exact: true })).toBeVisible();
   const yes = page.getByRole("radio", { name: INDUSTRIAL_ACTION_TEMPLATE.options[0] });
-  await yes.focus();
-  expect(await yes.evaluate((element) => getComputedStyle(element).outlineStyle)).not.toBe("none");
+  await page.bringToFront();
+  await page.getByRole("link", { name: "Back to polls" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(yes).toBeFocused();
+  await expect(yes).toHaveCSS("outline-style", "solid");
   await page.keyboard.press("Space");
   await expect(yes).toBeChecked();
   await page.getByRole("button", { name: /submit.*vote|cast.*vote/i }).click();
@@ -226,4 +240,24 @@ test("results refresh while disconnected and resync when the socket reconnects",
   await expect(page.getByText(/Results live/)).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText("50", { exact: true }).first()).toBeVisible();
   await expect.poll(() => fixture.messages.filter((message) => message.includes("resync.complete")).length).toBeGreaterThan(initialResyncs);
+});
+
+test("poll pagination can return from a page that became empty", async ({ page }) => {
+  const fixture = await installPollMocks(page, true);
+  fixture.setPollPages(2);
+  await page.goto("/dashboard/polls");
+
+  const pagination = page.getByRole("navigation", { name: "Poll pages" });
+  await expect(pagination.getByText("Page 1 of 2")).toBeVisible();
+  fixture.setPollPages(1);
+  await pagination.getByRole("button", { name: "Next page" }).click();
+  await expect(
+    page.getByRole("heading", { name: "No polls on this page" }),
+  ).toBeVisible();
+  await pagination.getByRole("button", { name: "Previous page" }).click();
+  await expect(
+    page.getByRole("link", {
+      name: new RegExp(INDUSTRIAL_ACTION_TEMPLATE.title, "i"),
+    }),
+  ).toBeVisible();
 });

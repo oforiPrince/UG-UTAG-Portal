@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 
+import { DashboardLoading } from "@/components/dashboard/dashboard-status";
+import { PublishingPreviewProvider } from "@/components/dashboard/publishing-preview";
 import { DashboardShell } from "@/components/dashboard/dashboard-shell";
 
 export const metadata: Metadata = {
@@ -14,15 +16,8 @@ export default function DashboardLayout({
 }) {
   return (
     <DashboardShell>
-      <Suspense
-        fallback={
-          <div
-            className="h-[32rem] animate-pulse rounded-2xl bg-ink/5"
-            aria-label="Loading dashboard workspace"
-          />
-        }
-      >
-        {children}
+      <Suspense fallback={<DashboardLoading />}>
+        <PublishingPreviewProvider>{children}</PublishingPreviewProvider>
       </Suspense>
     </DashboardShell>
   );

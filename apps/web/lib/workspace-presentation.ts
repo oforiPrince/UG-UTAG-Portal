@@ -1,3 +1,4 @@
+import { activityLogPath, organizationSettingsPath } from "./dashboard-paths";
 import type { WorkspaceConfig, WorkspaceRow } from "./workspaces";
 
 export type WorkspaceWizardStep = {
@@ -17,17 +18,17 @@ export type WorkspaceDetailSection = {
 export type WorkspaceListVariant =
   | "table"
   | "cards"
+  | "editorial"
+  | "agenda"
   | "directory"
   | "media"
-  | "timeline"
-  | "settings"
-  | "analytics";
+  | "settings";
 
 export type WorkspacePresentation = {
   listVariant: WorkspaceListVariant;
   listHref: string;
   detailEndpoint?: (id: string) => string;
-  viewHref?: (row: WorkspaceRow) => string;
+  listPreviewKind?: "document";
   listViewReplacesActionLabel?: string;
   detailHref?: (row: WorkspaceRow) => string;
   editHref?: (row: WorkspaceRow) => string;
@@ -383,6 +384,8 @@ const orderSteps: WorkspaceWizardStep[] = [
   reviewStep("Review order"),
 ];
 
+const carouselListHref = "/dashboard/settings/carousel";
+
 export const workspacePresentations: Record<string, WorkspacePresentation> = {
   members: {
     listVariant: "table",
@@ -486,7 +489,7 @@ export const workspacePresentations: Record<string, WorkspacePresentation> = {
     ],
   },
   news: {
-    listVariant: "cards",
+    listVariant: "editorial",
     listHref: "/dashboard/news",
     detailEndpoint: (id) => `/api/v1/content/articles/${id}`,
     detailHref: (row) => `/dashboard/news/${row.id}`,
@@ -524,7 +527,7 @@ export const workspacePresentations: Record<string, WorkspacePresentation> = {
     ],
   },
   announcements: {
-    listVariant: "cards",
+    listVariant: "editorial",
     listHref: "/dashboard/announcements",
     detailEndpoint: (id) => `/api/v1/content/announcements/${id}`,
     detailHref: (row) => `/dashboard/announcements/${row.id}`,
@@ -558,7 +561,7 @@ export const workspacePresentations: Record<string, WorkspacePresentation> = {
     ],
   },
   events: {
-    listVariant: "cards",
+    listVariant: "agenda",
     listHref: "/dashboard/events",
     detailEndpoint: (id) => `/api/v1/events/${id}`,
     detailHref: (row) => `/dashboard/events/${row.id}`,
@@ -641,7 +644,7 @@ export const workspacePresentations: Record<string, WorkspacePresentation> = {
     listVariant: "table",
     listHref: "/dashboard/documents",
     detailEndpoint: (id) => `/api/v1/documents/${id}`,
-    viewHref: (row) => `/dashboard/documents/${row.id}/preview`,
+    listPreviewKind: "document",
     listViewReplacesActionLabel: "Preview",
     detailHref: (row) => `/dashboard/documents/${row.id}`,
     editHref: (row) => `/dashboard/documents/${row.id}/edit`,
@@ -740,11 +743,11 @@ export const workspacePresentations: Record<string, WorkspacePresentation> = {
   },
   carousel: {
     listVariant: "cards",
-    listHref: "/dashboard/carousel",
-    detailEndpoint: (id) => `/api/v1/admin/carousel/${id}`,
-    detailHref: (row) => `/dashboard/carousel/${row.id}`,
-    editHref: (row) => `/dashboard/carousel/${row.id}/edit`,
-    createHref: "/dashboard/carousel/new",
+    listHref: carouselListHref,
+    detailEndpoint: (id) => `/api/v1/admin/carousel/${encodeURIComponent(id)}`,
+    detailHref: (row) => `${carouselListHref}/${row.id}`,
+    editHref: (row) => `${carouselListHref}/${row.id}/edit`,
+    createHref: `${carouselListHref}/new`,
     fullPage: true,
     createSteps: carouselSteps,
     editSteps: carouselSteps,
@@ -845,7 +848,7 @@ export const workspacePresentations: Record<string, WorkspacePresentation> = {
   },
   organization: {
     listVariant: "table",
-    listHref: "/dashboard/organization",
+    listHref: organizationSettingsPath,
     detailSections: [
       {
         id: "hierarchy",
@@ -907,14 +910,9 @@ export const workspacePresentations: Record<string, WorkspacePresentation> = {
       },
     ],
   },
-  analytics: {
-    listVariant: "analytics",
-    listHref: "/dashboard/analytics",
-    detailSections: [],
-  },
   audit: {
     listVariant: "table",
-    listHref: "/dashboard/audit",
+    listHref: activityLogPath,
     detailSections: [
       {
         id: "activity",
@@ -943,29 +941,12 @@ export const workspacePresentations: Record<string, WorkspacePresentation> = {
   },
   "feature-flags": {
     listVariant: "settings",
-    listHref: "/dashboard/feature-flags",
+    listHref: "/dashboard/settings/system",
     detailSections: [
       {
         id: "feature",
         title: "Portal capability",
         fieldKeys: ["description", "enabled"],
-      },
-    ],
-  },
-  jobs: {
-    listVariant: "timeline",
-    listHref: "/dashboard/jobs",
-    detailSections: [
-      {
-        id: "progress",
-        title: "Job progress",
-        fieldKeys: [
-          "status",
-          "progress",
-          "created_at",
-          "updated_at",
-          "error_message",
-        ],
       },
     ],
   },
@@ -995,9 +976,7 @@ const COLLECTION_LABELS: Record<string, string> = {
   Feature: "features",
   File: "files",
   Gallery: "galleries",
-  Job: "jobs",
   Member: "members",
-  Metric: "metrics",
   Order: "orders",
   Placement: "placements",
   Plan: "plans",

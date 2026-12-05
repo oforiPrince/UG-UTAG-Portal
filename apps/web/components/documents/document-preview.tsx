@@ -367,9 +367,9 @@ export function DocumentPreview({
 
   return (
     <article
-      className={`min-w-0 overflow-hidden rounded-md border border-line bg-paper ${
-        embedded ? "shadow-none" : "shadow-[0_18px_55px_rgb(23_43_69_/_10%)]"
-      }`}
+      className={`min-w-0 overflow-hidden border border-line bg-paper ${
+        privateView ? "workspace-folio rounded-2xl" : "rounded-md"
+      } ${embedded ? "shadow-none" : "shadow-[0_18px_55px_rgb(23_43_69_/_10%)]"}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#172f4d] px-4 py-4 text-white sm:px-7">
         <div className="min-w-0">
@@ -386,7 +386,7 @@ export function DocumentPreview({
 
       <header
         className={`border-b border-line px-4 sm:px-9 ${
-          embedded ? "py-5 sm:py-6" : "py-6 sm:py-10"
+          privateView || embedded ? "py-5 sm:py-6" : "py-6 sm:py-10"
         }`}
       >
         <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
@@ -398,7 +398,7 @@ export function DocumentPreview({
             ) : null}
             <h1
               className={`display-type leading-tight break-words text-ink ${
-                embedded ? "text-2xl sm:text-3xl" : "text-[1.85rem] sm:text-5xl"
+                privateView ? "dashboard-page-title" : embedded ? "text-2xl sm:text-3xl" : "text-[1.85rem] sm:text-5xl"
               } ${privateView ? "mt-3" : ""}`}
             >
               {document.title}
@@ -452,7 +452,10 @@ export function DocumentPreview({
             >
               Document files
             </h2>
-            <div className="mt-4 grid min-w-0 gap-2">
+            {document.files.length === 0 && (
+              <p className="mt-2 text-sm text-muted">No files are attached.</p>
+            )}
+            <div className="mt-3 grid min-w-0 gap-2">
               {document.files.map((file, index) => {
                 const selected = file.id === selectedFile?.id;
                 return (

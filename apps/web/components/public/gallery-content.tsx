@@ -1,0 +1,100 @@
+import type { ReactNode } from "react";
+
+import { ArrowLeft, Camera, ExternalLink } from "lucide-react";
+import Link from "next/link";
+
+import { Button } from "@/components/ui/button";
+import {
+  PublicGalleryViewer,
+  type PublicGalleryImage,
+} from "@/components/public/public-gallery-viewer";
+
+export type Gallery = {
+  slug: string;
+  title: string;
+  description: string;
+  external_album_url: string | null;
+  images: PublicGalleryImage[];
+};
+
+export function GalleryContent({
+  gallery,
+  inlineAd,
+  preview = false,
+}: {
+  gallery: Gallery;
+  inlineAd?: ReactNode;
+  preview?: boolean;
+}) {
+  return (
+    <>
+      <header className="bg-[#122b48] text-white">
+        <div className="mx-auto max-w-[82rem] px-5 py-14 sm:px-6 lg:px-8 lg:py-18">
+          {!preview && (
+            <Link
+              href="/gallery"
+              className="inline-flex items-center gap-2 text-xs font-bold text-white/72 hover:text-white"
+            >
+              <ArrowLeft className="size-4" /> Back to galleries
+            </Link>
+          )}
+          <p className="mt-8 text-[.7rem] font-extrabold tracking-[.14em] text-gold uppercase">
+            Public gallery
+          </p>
+          <h1 className="display-type mt-4 text-4xl text-white sm:text-5xl">
+            {gallery.title}
+          </h1>
+          {gallery.description ? (
+            <div
+              className="mt-4 max-w-3xl text-sm leading-7 text-white/70 sm:text-base [&_a]:font-bold [&_a]:text-gold [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-gold [&_blockquote]:pl-4 [&_h2]:font-bold [&_h2]:text-white [&_h3]:font-bold [&_h3]:text-white [&_li]:ml-5 [&_li]:list-disc [&_p+p]:mt-3"
+              dangerouslySetInnerHTML={{ __html: gallery.description }}
+            />
+          ) : null}
+          {gallery.external_album_url ? (
+            <Button className="mt-8 rounded-md" asChild>
+              <a
+                href={gallery.external_album_url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <ExternalLink className="size-4" /> Open full album
+              </a>
+            </Button>
+          ) : null}
+        </div>
+        <div className="h-1 bg-gold" />
+      </header>
+      {inlineAd}
+      <section className="mx-auto max-w-[82rem] px-5 py-14 sm:px-6 lg:px-8 lg:py-18">
+        {gallery.images.length === 0 ? (
+          <div className="grid min-h-64 place-items-center rounded-md border border-dashed border-line bg-panel text-center">
+            <div>
+              <Camera className="mx-auto size-8 text-coral" />
+              <p className="mt-3 text-sm font-bold">
+                {gallery.external_album_url
+                  ? "This gallery links to an external album."
+                  : "No approved public images in this gallery."}
+              </p>
+              {gallery.external_album_url ? (
+                <Button className="mt-5 rounded-md" asChild>
+                  <a
+                    href={gallery.external_album_url}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <ExternalLink className="size-4" /> Open album
+                  </a>
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ) : (
+          <PublicGalleryViewer
+            galleryTitle={gallery.title}
+            images={gallery.images}
+          />
+        )}
+      </section>
+    </>
+  );
+}

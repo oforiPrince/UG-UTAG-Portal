@@ -2,13 +2,26 @@ import csv
 import hashlib
 import io
 import math
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import ValidationError
-from sqlalchemy import String, cast, delete, func, literal, or_, select, union_all
+from sqlalchemy import (
+    String,
+    and_,
+    case,
+    cast,
+    delete,
+    false,
+    func,
+    literal,
+    or_,
+    select,
+    union_all,
+)
 from starlette.responses import Response
 
 from utag_api.database import new_id
@@ -23,7 +36,7 @@ from utag_api.dependencies import (
 )
 from utag_api.errors import ApiError
 from utag_api.models import Conversation, OrganizationUnit, Role, User
-from utag_api.models.polls import Poll, PollDelivery, PollElectorate, PollOption
+from utag_api.models.polls import Poll, PollDelivery, PollElectorate, PollOption, PollVote
 from utag_api.schemas.common import Page
 from utag_api.schemas.polls import (
     AudienceOption,
@@ -41,6 +54,7 @@ from utag_api.schemas.polls import (
     PollVoteRequest,
 )
 from utag_api.services import polls
+from utag_api.services.csv_export import CsvFields, csv_safe, export_fields
 from utag_api.services.query import paginate
 
 router = APIRouter(prefix="/polls", tags=["polls"])
@@ -94,6 +108,8 @@ async def list_polls(
     q: str | None = Query(default=None, max_length=150),
     state: Literal["all", "draft", "scheduled", "open", "closed"] = "all",
     eligible_only: bool = False,
+    awaiting_only: bool = False,
+    prioritize_actionable: bool = False,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
 ) -> Page[PollView]:
@@ -127,8 +143,41 @@ async def list_polls(
             if state == "scheduled"
             else or_(Poll.opens_at.is_(None), Poll.opens_at <= now)
         )
+    if awaiting_only or prioritize_actionable:
+        before_close = or_(Poll.closes_at.is_(None), Poll.closes_at > now)
+        open_now = and_(
+            Poll.published_at.is_not(None),
+            Poll.closed_at.is_(None),
+            before_close,
+            or_(Poll.opens_at.is_(None), Poll.opens_at <= now),
+        )
+        awaiting = and_(
+            open_now,
+            select(PollElectorate.poll_id)
+            .where(PollElectorate.poll_id == Poll.id, PollElectorate.user_id == principal.user.id)
+            .exists(),
+            ~select(PollVote.id)
+            .where(PollVote.poll_id == Poll.id, PollVote.user_id == principal.user.id)
+            .exists(),
+        ) if principal.user.status == "active" else false()
+        if awaiting_only:
+            statement = statement.where(awaiting).order_by(Poll.closes_at.asc().nulls_last())
+        else:
+            scheduled = and_(
+                Poll.published_at.is_not(None),
+                Poll.closed_at.is_(None),
+                before_close,
+                Poll.opens_at > now,
+            )
+            statement = statement.order_by(
+                case(
+                    (awaiting, 0), (open_now, 1), (scheduled, 2),
+                    (Poll.published_at.is_not(None), 3), else_=4,
+                ),
+                case((awaiting, Poll.closes_at)).asc().nulls_last(),
+            )
     result = await paginate(
-        db, statement.order_by(Poll.created_at.desc()), page=page, page_size=page_size
+        db, statement.order_by(Poll.created_at.desc(), Poll.id), page=page, page_size=page_size
     )
     return Page(
         items=await polls.poll_views(db, result.items, principal),
@@ -483,40 +532,64 @@ async def close_poll(
     return await polls.poll_view(db, poll, principal)
 
 
-def csv_cell(value: str) -> str:
-    # Protect spreadsheet consumers from formula execution in member-supplied labels.
-    return f"'{value}" if value.lstrip().startswith(("=", "+", "-", "@")) else value
-
-
 @router.get("/{poll_id}/export")
 async def export_poll(
     poll_id: UUID,
     db: DbSession,
     principal: Annotated[Principal, Depends(require_permissions("polls.export"))],
+    fields: CsvFields = None,
 ) -> Response:
     poll = await authorized_poll(db, poll_id, principal)
     results = await polls.results_view(db, poll, principal)
+    summary = {
+        "title": ("Poll", poll.title),
+        "question": ("Question", poll.question),
+        "generated_at": ("Generated at (UTC)", results.generated_at.isoformat()),
+        "eligible_count": ("Eligible members", results.eligible_count),
+        "response_count": ("Responses", results.response_count),
+        "turnout_percent": ("Turnout (%)", results.turnout_percent),
+    }
+    sections: list[tuple[dict[str, str], Iterable[dict[str, object]]]] = [
+        (
+            {"option": "Option", "votes": "Votes", "percent": "Percent of respondents"},
+            (
+                {"option": option.label, "votes": option.votes, "percent": option.percent}
+                for option in results.options
+            ),
+        )
+    ]
+    if results.named_voters is not None:
+        sections.append(
+            (
+                {"member_name": "Member", "selected_options": "Selected options"},
+                (
+                    {
+                        "member_name": member.member_name,
+                        "selected_options": "; ".join(member.option_labels),
+                    }
+                    for member in results.named_voters
+                ),
+            )
+        )
+    available = [*summary, *(field for headers, _ in sections for field in headers)]
+    selected = set(export_fields(fields, available))
     output = io.StringIO(newline="")
     writer = csv.writer(output)
-    writer.writerow(["Poll", csv_cell(poll.title)])
-    writer.writerow(["Question", csv_cell(poll.question)])
-    writer.writerow(["Generated at (UTC)", results.generated_at.isoformat()])
-    writer.writerow(["Eligible members", results.eligible_count])
-    writer.writerow(["Responses", results.response_count])
-    writer.writerow(["Turnout (%)", results.turnout_percent])
-    writer.writerow([])
-    writer.writerow(["Option", "Votes", "Percent of respondents"])
-    for option in results.options:
-        writer.writerow([csv_cell(option.label), option.votes, option.percent])
-    if results.named_voters is not None:
-        writer.writerow([])
-        writer.writerow(["Member", "Selected options"])
-        for member in results.named_voters:
-            writer.writerow(
-                [csv_cell(member.member_name), csv_cell("; ".join(member.option_labels))]
-            )
+    for field, (label, value) in summary.items():
+        if field in selected:
+            writer.writerow([label, csv_safe(value)])
+    for headers, rows in sections:
+        columns = [field for field in headers if field in selected]
+        if columns:
+            if output.tell():
+                writer.writerow([])
+            writer.writerow(headers[field] for field in columns)
+            writer.writerows([csv_safe(row[field]) for field in columns] for row in rows)
     return Response(
         content=output.getvalue(),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="poll-{poll.id}.csv"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="poll-{poll.id}.csv"',
+            "Cache-Control": "private, no-store",
+        },
     )

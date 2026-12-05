@@ -1,13 +1,27 @@
+from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
+from pydantic import SecretStr
+from sqlalchemy import delete, select
 
+from utag_api.config import get_settings
+from utag_api.database import new_id
 from utag_api.errors import ApiError
-from utag_api.models import User
+from utag_api.models import (
+    AuditEvent,
+    EmailConfiguration,
+    Permission,
+    User,
+    UserPermissionGrant,
+    UserRole,
+)
 from utag_api.security import hash_password
 from utag_api.services.delivery import (
+    EMAIL_CONFIGURATION_ID,
     delivery_available,
     email_delivery_enabled,
     public_capabilities,
@@ -106,6 +120,157 @@ async def test_public_capabilities_endpoint(
     disabled = await client.get("/api/v1/public/capabilities")
     assert disabled.status_code == 200
     assert disabled.json() == {"email_delivery": False, "sms_delivery": False}
+
+
+async def test_admin_saves_email_credentials_and_sends_a_test_to_their_account(
+    client: AsyncClient, session_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:  # type: ignore[no-untyped-def]
+    endpoint = "/api/v1/admin/integrations/email"
+    assert (await client.get(endpoint)).status_code == 401
+    deployment = get_settings().model_copy(
+        update={
+            "smtp_host": "relay.example.org",
+            "smtp_port": 587,
+            "smtp_use_tls": True,
+            "smtp_username": None,
+            "smtp_password": None,
+        }
+    )
+    monkeypatch.setattr("utag_api.routers.admin.get_settings", lambda: deployment)
+    monkeypatch.setattr("utag_api.services.delivery.get_settings", lambda: deployment)
+    smtp = MagicMock()
+    monkeypatch.setattr("utag_api.services.delivery.smtplib.SMTP", smtp)
+    async_limit = AsyncMock()
+    monkeypatch.setattr("utag_api.routers.admin.enforce_rate_limit", async_limit)
+    signed_in = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@example.edu.gh", "password": "StrongPassword123"},
+    )
+    assert signed_in.status_code == 200
+    csrf = {"X-CSRF-Token": signed_in.json()["csrf_token"]}
+    initial = await client.get(endpoint)
+    assert initial.json()["relay_ready"] is True
+    assert initial.json()["configured"] is False
+
+    sender = {"sender_name": "UG UTAG", "sender_email": "portal@example.org"}
+    credentials = {"username": "smtp-fixture-user", "password": "smtp-fixture-secret"}
+    assert (await client.put(endpoint, json={**sender, **credentials})).status_code == 403
+    assert (await client.put(endpoint, headers=csrf, json=sender)).status_code == 422
+    saved = await client.put(endpoint, headers=csrf, json={**sender, **credentials})
+    assert saved.status_code == 200, saved.json()
+    assert saved.json()["configured"] is True
+    assert "username" not in saved.json() and "password" not in saved.json()
+    assert "smtp-fixture" not in (await client.get(endpoint)).text
+    assert "smtp-fixture" not in (await client.get("/api/v1/admin/settings")).text
+    assert (await client.get("/api/v1/public/capabilities")).json() == {
+        "email_delivery": True, "sms_delivery": False,
+    }
+    assert (await client.get("/api/v1/admin/integrations/status")).json()["email_delivery"]
+    updated = await client.put(
+        endpoint, headers=csrf, json={**sender, "sender_name": "Secretariat"}
+    )
+    assert updated.status_code == 200
+    assert updated.json()["configured"] is True
+
+    assert (await client.post(f"{endpoint}/test")).status_code == 403
+    sent = await client.post(
+        f"{endpoint}/test", headers=csrf, json={"recipient": "somebody-else@example.org"}
+    )
+    assert sent.status_code == 200, sent.json()
+    smtp.assert_called_once_with("relay.example.org", 587, timeout=8)
+    connection = smtp.return_value.__enter__.return_value
+    connection.login.assert_called_once_with(credentials["username"], credentials["password"])
+    assert connection.starttls.call_args.kwargs["context"].check_hostname
+    message = connection.send_message.call_args.args[0]
+    assert str(message["From"]) == "Secretariat <portal@example.org>"
+    assert str(message["To"]) == "admin@example.edu.gh"
+    async_limit.assert_awaited_once()
+
+    connection.send_message.side_effect = OSError("provider returned confidential diagnostics")
+    rejected = await client.post(f"{endpoint}/test", headers=csrf)
+    assert rejected.status_code == 502
+    assert rejected.json()["error"]["code"] == "test_email_failed"
+    assert "confidential diagnostics" not in rejected.text
+
+    async with session_factory() as session:
+        row = await session.get(EmailConfiguration, EMAIL_CONFIGURATION_ID)
+        assert row is not None and row.credentials_encrypted
+        assert b"smtp-fixture" not in row.credentials_encrypted
+        audit = await session.scalars(
+            select(AuditEvent).where(AuditEvent.resource_id == EMAIL_CONFIGURATION_ID)
+        )
+        assert sorted(entry.action for entry in audit) == [
+            "integration.email.test_sent", "integration.email.updated", "integration.email.updated",
+        ]
+
+
+async def test_admin_integration_status_requires_settings_access(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, session_factory
+) -> None:  # type: ignore[no-untyped-def]
+    endpoint = "/api/v1/admin/integrations/status"
+    assert (await client.get(endpoint)).status_code == 401
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@example.edu.gh", "password": "StrongPassword123"},
+    )
+    assert login.status_code == 200
+    user_id = UUID(login.json()["user"]["id"])
+    async with session_factory() as session:
+        await session.execute(delete(UserRole).where(UserRole.user_id == user_id))
+        await session.commit()
+    assert (await client.get(endpoint)).status_code == 403
+    assert (await client.get("/api/v1/admin/integrations/email")).status_code == 403
+
+    async with session_factory() as session:
+        permission = await session.scalar(
+            select(Permission).where(Permission.key == "settings.manage")
+        )
+        assert permission is not None
+        session.add(
+            UserPermissionGrant(
+                id=new_id(),
+                user_id=user_id,
+                permission_id=permission.id,
+                granted_by_id=user_id,
+                granted_at=datetime.now(UTC),
+            )
+        )
+        await session.commit()
+
+    assert (await client.get("/api/v1/admin/integrations/email")).status_code == 403
+
+    configured = get_settings().model_copy(
+        update={
+            "smtp_host": "smtp.fixture.example",
+            "smtp_username": "fixture-user",
+            "smtp_password": SecretStr("mail-fixture"),
+            "google_oauth_client_id": "drive-fixture",
+            "google_oauth_client_secret": SecretStr("drive-fixture-secret"),
+            "field_encryption_key_version": "v1",
+            "field_encryption_keys": {"v1": "fixture-key"},
+        }
+    )
+    monkeypatch.setattr("utag_api.routers.admin.get_settings", lambda: configured)
+    status = await client.get(endpoint)
+    assert status.status_code == 200
+    assert status.headers["cache-control"] == "no-store"
+    assert status.json() == {
+        "email_delivery": True,
+        "sms_delivery": False,
+        "google_drive": True,
+    }
+
+    disabled = configured.model_copy(
+        update={"smtp_password": None, "google_oauth_client_secret": None}
+    )
+    monkeypatch.setattr("utag_api.routers.admin.get_settings", lambda: disabled)
+    status = await client.get(endpoint)
+    assert status.status_code == 200
+    assert status.json() == {
+        "email_delivery": False,
+        "sms_delivery": False,
+        "google_drive": False,
+    }
 
 
 async def test_forgot_password_and_credential_actions_require_email(

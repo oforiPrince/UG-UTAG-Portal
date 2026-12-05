@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request
@@ -151,6 +151,7 @@ async def list_events(
     page_size: Annotated[int, Query(ge=1, le=100)] = 25,
     status: str | None = None,
     publication_status: str | None = None,
+    period: Literal["all", "upcoming", "past"] = "all",
     q: str | None = None,
     sort_by: str | None = None,
     sort_dir: Annotated[str, Query(pattern="^(asc|desc)$")] = "asc",
@@ -162,6 +163,12 @@ async def list_events(
         statement = statement.where(Event.status == status)
     if publication_status:
         statement = statement.where(Event.publication_status == publication_status)
+    if period != "all":
+        today = datetime.now(UTC).date()
+        last_date = func.coalesce(Event.end_date, Event.start_date)
+        statement = statement.where(
+            last_date >= today if period == "upcoming" else last_date < today
+        )
     if q and q.strip():
         pattern = f"%{q.strip()}%"
         statement = statement.where(or_(Event.title.ilike(pattern), Event.venue.ilike(pattern)))
@@ -176,7 +183,11 @@ async def list_events(
             "status": Event.status,
             "publication_status": Event.publication_status,
         },
-        default=(Event.start_date.desc(), Event.start_time.desc()),
+        default=(
+            (Event.start_date.asc(), Event.start_time.asc().nulls_last(), Event.id)
+            if period == "upcoming"
+            else (Event.start_date.desc(), Event.start_time.desc(), Event.id)
+        ),
     )
     result = await paginate(db, statement, page=page, page_size=page_size)
     counts, registered = await event_counts(

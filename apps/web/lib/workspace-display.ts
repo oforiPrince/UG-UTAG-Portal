@@ -1,8 +1,10 @@
-import { humanize } from "./utils";
+import { formatDirectoryName, humanize, sentenceCaseLabel } from "./utils";
 
 const HUMANIZED_KEYS = new Set([
+  "academic_rank",
   "action",
   "category",
+  "fulfilment",
   "kind",
   "key",
   "outcome",
@@ -14,6 +16,8 @@ const HUMANIZED_KEYS = new Set([
   "status",
   "unit_type",
 ]);
+
+const PERSON_NAME_KEYS = new Set(["actor_name", "contact_name", "full_name", "member_name"]);
 
 export function shouldHumanize(key: string) {
   return (
@@ -27,8 +31,11 @@ export function shouldHumanize(key: string) {
 
 export function displayChoice(value: unknown, key = "") {
   const text = String(value);
-  if (key === "position" && text === "Vice President") {
-    return "Vice-President";
+  if (PERSON_NAME_KEYS.has(key) && typeof value === "string") {
+    return formatDirectoryName(value);
+  }
+  if (key === "position") {
+    return sentenceCaseLabel(text.replace(/^vice[ _]president$/i, "Vice-president"));
   }
   if (
     (key === "permissions" || key.endsWith("_permissions")) &&
@@ -45,10 +52,10 @@ export function displayChoice(value: unknown, key = "") {
     };
     return (
       permissionNames[capability] ??
-      `${humanize(capability)} ${humanize(resource)}`
+      sentenceCaseLabel(`${capability} ${resource}`.replace(/[._-]+/g, " "))
     );
   }
-  return shouldHumanize(key) ? humanize(text) : text;
+  return shouldHumanize(key) ? sentenceCaseLabel(text.replace(/[._]+/g, " ")) : text;
 }
 
 function formatBytes(bytes: number) {
@@ -81,9 +88,9 @@ function contentTypeLabel(contentType: string) {
   };
   if (known[contentType]) return known[contentType];
   if (contentType.startsWith("image/")) {
-    return `${humanize(contentType.slice("image/".length))} image`;
+    return `${sentenceCaseLabel(contentType.slice("image/".length))} image`;
   }
-  return humanize(contentType.replace("/", " "));
+  return sentenceCaseLabel(contentType.replace("/", " "));
 }
 
 export function displayTitleWithoutDuplicateSubtitle(
@@ -113,6 +120,7 @@ export function compactDateLabel(
     day: "numeric",
     month: "short",
     year: "numeric",
+    ...(value.includes("T") ? {} : { timeZone: "UTC" }),
   });
   if (style === "date" || !value.includes("T")) return date;
   const time = parsed.toLocaleTimeString("en-GH", {
@@ -137,7 +145,7 @@ export function display(value: unknown, key = ""): string {
     if (Object.keys(value).length === 0) return "Not provided";
     return Object.entries(value as Record<string, unknown>)
       .map(
-        ([itemKey, item]) => `${humanize(itemKey)}: ${display(item, itemKey)}`,
+        ([itemKey, item]) => `${sentenceCaseLabel(itemKey.replace(/[._]+/g, " "))}: ${display(item, itemKey)}`,
       )
       .join(" · ");
   }
