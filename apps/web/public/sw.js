@@ -1,5 +1,14 @@
 const CACHE = "ug-utag-public-v2";
-const SHELL = ["/", "/about", "/leadership", "/news", "/events", "/offline"];
+const SHELL = [
+  "/",
+  "/about",
+  "/leadership",
+  "/news",
+  "/events",
+  "/offline",
+  "/brand/logo-blue.png",
+  "/brand/logo-white.png",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));

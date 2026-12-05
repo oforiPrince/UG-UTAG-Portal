@@ -45,10 +45,21 @@ describe("workspace display values", () => {
   });
 
   it("turns controlled codes into readable labels", () => {
-    expect(display("in_review", "status")).toBe("In Review");
+    expect(display("in_review", "status")).toBe("In review");
+    expect(display("auth.session_revoked", "action")).toBe("Auth session revoked");
+    expect(display("SENIOR LECTURER", "academic_rank")).toBe("Senior lecturer");
+    expect(display("CBAS Rep", "position")).toBe("CBAS rep");
     expect(display(["member", "administrator"], "roles")).toBe(
       "Member, Administrator",
     );
+  });
+
+  it("uses readable names and preserves authored text and identifiers", () => {
+    expect(display("DR. INUSAH ABDUL-NASIRU", "full_name")).toBe("Dr. Inusah Abdul-Nasiru");
+    expect(display("J. O’NEILL", "actor_name")).toBe("J. O’Neill");
+    expect(display("Dr. Ama McDonald", "contact_name")).toBe("Dr. Ama McDonald");
+    expect(display("UTAG AGM 2026", "title")).toBe("UTAG AGM 2026");
+    expect(display("AB-729", "staff_id")).toBe("AB-729");
   });
 
   it("never exposes empty structures or UUIDs as raw implementation values", () => {
@@ -68,7 +79,7 @@ describe("workspace display values", () => {
 
   it("turns permission codes into action labels", () => {
     expect(displayChoice("content.publish", "effective_permissions")).toBe(
-      "Publish Content",
+      "Publish content",
     );
     expect(displayChoice("members.credentials", "role_permissions")).toBe(
       "Manage member credentials",

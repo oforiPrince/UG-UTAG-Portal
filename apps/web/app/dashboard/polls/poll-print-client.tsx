@@ -46,7 +46,7 @@ export function PollPrintClient({ pollId }: { pollId: string }) {
     return <PollError retry={() => results.refetch()} />;
   const data = poll.data;
   return (
-    <div className="poll-print-report mx-auto grid max-w-4xl gap-6">
+    <div className="poll-print-report workspace-folio mx-auto grid max-w-4xl gap-6 p-4 sm:p-8">
       <div className="poll-print-controls flex flex-wrap items-center justify-between gap-3">
         <Button asChild variant="ghost">
           <Link href={`/dashboard/polls/${pollId}`}>
@@ -62,7 +62,7 @@ export function PollPrintClient({ pollId }: { pollId: string }) {
         <div className="mt-4">
           <PollStatusBadge status={data.status} />
         </div>
-        <h1 className="display-type mt-4 text-3xl">{data.title}</h1>
+        <h1 className="dashboard-page-title display-type mt-3">{data.title}</h1>
         <p className="mt-4 text-lg font-semibold leading-7">{data.question}</p>
         {data.description ? (
           <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-muted">

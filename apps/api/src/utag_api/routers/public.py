@@ -47,7 +47,11 @@ from utag_api.schemas.domain import (
 )
 from utag_api.services.audiences import includes_general_public
 from utag_api.services.content import sanitize_html
-from utag_api.services.delivery import public_capabilities, require_email_delivery
+from utag_api.services.delivery import (
+    load_email_settings,
+    public_capabilities,
+    require_email_delivery,
+)
 from utag_api.services.events import enqueue_task, record_change
 from utag_api.services.executives import (
     executive_row_order_key,
@@ -614,7 +618,7 @@ async def public_settings(db: DbSession) -> dict[str, Any]:
 
 @router.get("/features")
 async def public_features(db: DbSession) -> dict[str, bool]:
-    keys = ("association-pulse", "public-resources", "public-gallery")
+    keys = ("public-resources", "public-gallery")
     values = {
         row.key: row.enabled
         for row in (await db.scalars(select(FeatureFlag).where(FeatureFlag.key.in_(keys)))).all()
@@ -623,8 +627,8 @@ async def public_features(db: DbSession) -> dict[str, bool]:
 
 
 @router.get("/capabilities", response_model=DeliveryCapabilities)
-async def capabilities() -> DeliveryCapabilities:
-    return DeliveryCapabilities(**public_capabilities())
+async def capabilities(db: DbSession) -> DeliveryCapabilities:
+    return DeliveryCapabilities(**public_capabilities(await load_email_settings(db)))
 
 
 @router.get("/media/{asset_id}")
@@ -800,7 +804,7 @@ async def contact(
     # Honeypot submissions receive the same response but are not persisted.
     if payload.website:
         return MessageResponse(message="Thank you. Your message has been received")
-    require_email_delivery()
+    require_email_delivery(await load_email_settings(db))
     request_ip = client_ip(request)
     await enforce_rate_limit("contact", request_ip, limit=5, period_seconds=3600)
     job = BackgroundJob(

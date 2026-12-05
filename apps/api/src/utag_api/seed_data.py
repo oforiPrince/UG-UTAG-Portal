@@ -279,7 +279,6 @@ SITE_SETTINGS: Mapping[str, dict[str, object]] = {
 }
 
 FEATURE_FLAGS = {
-    "association-pulse": "Live association activity visualization",
     "public-resources": "Approved external documents on the public Resources page",
     "content-moderation": "Editorial review and publication queue",
     "public-gallery": "Approved galleries and public media",

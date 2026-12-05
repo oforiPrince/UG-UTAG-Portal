@@ -21,7 +21,7 @@ describe("poll realtime query invalidation", () => {
     ]);
     expect(realtimeInvalidationKeys({ topic: "conversation:123" })).toEqual(["chat"]);
     expect(realtimeInvalidationKeys({ topic: "members" })).toEqual([
-      "members", "dashboard", "analytics",
+      "members", "dashboard",
     ]);
   });
 

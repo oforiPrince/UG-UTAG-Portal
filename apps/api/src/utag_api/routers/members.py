@@ -9,8 +9,8 @@ from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
-from pydantic import ValidationError
-from sqlalchemy import delete, func, or_, select, update
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import Select, delete, func, or_, select, update
 
 from utag_api.database import new_id
 from utag_api.dependencies import (
@@ -65,6 +65,7 @@ from utag_api.schemas.domain import (
     PermissionOption,
 )
 from utag_api.security import encrypt_text, hash_password, new_token, normalize_email, token_digest
+from utag_api.services.csv_export import CsvFields, CsvIds, csv_safe, export_fields
 from utag_api.services.deletion import (
     DeleteBlocker,
     audience_reference_count,
@@ -72,7 +73,11 @@ from utag_api.services.deletion import (
     commit_permanent_delete,
     count_rows,
 )
-from utag_api.services.delivery import email_delivery_enabled, require_email_delivery
+from utag_api.services.delivery import (
+    email_delivery_enabled,
+    load_email_settings,
+    require_email_delivery,
+)
 from utag_api.services.events import enqueue_task, record_change
 from utag_api.services.identity import (
     UserAccess,
@@ -312,12 +317,6 @@ def member_view(
     )
 
 
-def csv_safe(value: object) -> object:
-    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
-        return f"'{value}"
-    return value
-
-
 @router.get("/permission-options", response_model=list[PermissionOption])
 async def list_permission_options(
     db: DbSession,
@@ -336,22 +335,27 @@ async def list_permission_options(
     ]
 
 
-@router.get("", response_model=Page[MemberView])
-async def list_members(
-    db: DbSession,
-    principal: Annotated[Principal, Depends(require_permissions("members.view"))],
-    page: Annotated[int, Query(ge=1)] = 1,
-    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
-    q: str | None = None,
-    status: str | None = None,
-    unit_id: UUID | None = None,
-    role: str | None = None,
-    sort_by: str | None = None,
-    sort_dir: Annotated[str, Query(pattern="^(asc|desc)$")] = "asc",
-) -> Page[MemberView]:
+class MemberListFilters(BaseModel):
+    q: str | None = None
+    status: list[Annotated[str, Field(max_length=30)]] = Field(default_factory=list, max_length=10)
+    unit_id: list[UUID] = Field(default_factory=list, max_length=50)
+    role: list[Annotated[str, Field(max_length=80)]] = Field(default_factory=list, max_length=20)
+    academic_rank: list[Annotated[str, Field(max_length=120)]] = Field(
+        default_factory=list, max_length=30
+    )
+    email_verified: bool | None = None
+    sort_by: str | None = None
+    sort_dir: str = Field(default="asc", pattern="^(asc|desc)$")
+
+
+def member_list_filters(filters: Annotated[MemberListFilters, Query()]) -> MemberListFilters:
+    return filters
+
+
+def member_list_statement(filters: MemberListFilters, principal: Principal) -> Select[tuple[User]]:
     statement = select(User)
-    if q:
-        pattern = f"%{q.strip()}%"
+    if filters.q:
+        pattern = f"%{filters.q.strip()}%"
         statement = statement.where(
             or_(
                 User.email.ilike(pattern),
@@ -360,26 +364,45 @@ async def list_members(
                 User.surname.ilike(pattern),
             )
         )
-    if status:
-        statement = statement.where(User.status == status)
-    if unit_id:
+    statuses = [status for status in filters.status if status]
+    if statuses:
+        statement = statement.where(User.status.in_(statuses))
+    ranks = [
+        rank.strip().replace("_", " ").lower() for rank in filters.academic_rank if rank.strip()
+    ]
+    if ranks:
+        statement = statement.where(
+            func.lower(func.replace(User.academic_rank, "_", " ")).in_(ranks)
+        )
+    if filters.email_verified is not None:
+        if "members.credentials" not in principal.permissions:
+            raise ApiError(
+                403,
+                "permission_denied",
+                "You do not have permission to perform this action",
+                details={"missing": ["members.credentials"]},
+            )
+        statement = statement.where(User.email_verified.is_(filters.email_verified))
+    if filters.unit_id:
         statement = statement.where(
             or_(
-                User.school_id == unit_id,
-                User.college_id == unit_id,
-                User.department_id == unit_id,
+                User.school_id.in_(filters.unit_id),
+                User.college_id.in_(filters.unit_id),
+                User.department_id.in_(filters.unit_id),
             )
         )
-    if role:
-        statement = (
-            statement.join(UserRole, UserRole.user_id == User.id)
+    roles = [role for role in filters.role if role]
+    if roles:
+        statement = statement.where(
+            select(UserRole.id)
             .join(Role, Role.id == UserRole.role_id)
-            .where(Role.key == role)
+            .where(UserRole.user_id == User.id, Role.key.in_(roles))
+            .exists()
         )
-    statement = apply_sort(
+    return apply_sort(
         statement,
-        sort_by=sort_by,
-        sort_dir=sort_dir,
+        sort_by=filters.sort_by,
+        sort_dir=filters.sort_dir,
         allowed={
             "full_name": User.surname,
             "email": User.email,
@@ -388,7 +411,19 @@ async def list_members(
         },
         default=(User.surname.asc(), User.other_name.asc()),
     )
-    result = await paginate(db, statement, page=page, page_size=page_size)
+
+
+@router.get("", response_model=Page[MemberView])
+async def list_members(
+    db: DbSession,
+    principal: Annotated[Principal, Depends(require_permissions("members.view"))],
+    filters: Annotated[MemberListFilters, Depends(member_list_filters)],
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> Page[MemberView]:
+    result = await paginate(
+        db, member_list_statement(filters, principal), page=page, page_size=page_size
+    )
     access = await load_user_access_map(db, [item.id for item in result.items])
     organization_names = await organization_name_map(db, result.items)
     return Page[MemberView](
@@ -443,7 +478,7 @@ async def create_member(
             "role_assignment_denied",
             "You do not have permission to assign privileged roles",
         )
-    email_on = email_delivery_enabled()
+    email_on = email_delivery_enabled(await load_email_settings(db))
     send_invitation = bool(payload.send_invitation) and email_on
     staff_id = (payload.staff_id or "").strip() or None
     if not email_on:
@@ -1005,7 +1040,7 @@ async def send_access_link(
     db: DbSession,
     principal: Annotated[Principal, Depends(require_mutation_permissions("members.credentials"))],
 ) -> MessageResponse:
-    require_email_delivery()
+    require_email_delivery(await load_email_settings(db))
     user = await db.get(User, user_id)
     if user is None or user.status == "archived":
         raise ApiError(404, "member_not_found", "Member not found")
@@ -1080,7 +1115,7 @@ async def force_password_reset(
     now = datetime.now(UTC)
     await revoke_member_sessions(db, user.id, now)
     await invalidate_member_access_tokens(db, user.id, now)
-    email_on = email_delivery_enabled()
+    email_on = email_delivery_enabled(await load_email_settings(db))
     if email_on:
         user.password_hash = hash_password(new_token())
         user.must_change_password = True
@@ -1453,42 +1488,43 @@ async def delete_member_permanently(
 async def export_members(
     db: DbSession,
     principal: Annotated[Principal, Depends(require_permissions("members.export"))],
+    filters: Annotated[MemberListFilters, Depends(member_list_filters)],
+    fields: CsvFields = None,
+    ids: CsvIds = None,
 ) -> StreamingResponse:
-    members = (await db.scalars(select(User).order_by(User.surname, User.other_name))).all()
-    access = await load_user_access_map(db, [item.id for item in members])
+    columns = export_fields(
+        fields,
+        (
+            "staff_id", "title", "other_name", "surname", "email", "phone_number",
+            "academic_rank", "status", "roles",
+        ),
+    )
+    statement = member_list_statement(filters, principal)
+    if ids is not None:
+        statement = statement.where(User.id.in_(ids))
+    members = (await db.scalars(statement)).all()
+    access = (
+        await load_user_access_map(db, [item.id for item in members]) if "roles" in columns else {}
+    )
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(
-        [
-            "staff_id",
-            "title",
-            "other_name",
-            "surname",
-            "email",
-            "phone_number",
-            "academic_rank",
-            "status",
-            "roles",
-        ]
-    )
+    writer.writerow(columns)
     for member in members:
         writer.writerow(
-            [
-                csv_safe(member.staff_id),
-                csv_safe(member.title),
-                csv_safe(member.other_name),
-                csv_safe(member.surname),
-                csv_safe(member.email),
-                csv_safe(member.phone_number),
-                csv_safe(member.academic_rank),
-                member.status,
-                csv_safe(",".join(sorted(access[member.id].roles))),
-            ]
+            csv_safe(
+                ",".join(sorted(access[member.id].roles))
+                if field == "roles"
+                else getattr(member, field)
+            )
+            for field in columns
         )
     return StreamingResponse(
         iter([output.getvalue()]),
         media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=ug-utag-members.csv"},
+        headers={
+            "Content-Disposition": "attachment; filename=ug-utag-members.csv",
+            "Cache-Control": "private, no-store",
+        },
     )
 
 

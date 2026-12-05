@@ -16,7 +16,6 @@ describe("PublicFooter", () => {
           office_hours: "Monday–Friday, 9:00 AM–5:00 PM",
         }}
         features={{
-          "association-pulse": true,
           "public-resources": true,
           "public-gallery": true,
         }}

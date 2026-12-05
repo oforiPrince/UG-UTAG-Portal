@@ -1,3 +1,5 @@
+import csv
+import io
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -88,6 +90,48 @@ async def create_poll(
     return poll
 
 
+async def test_actionable_polls_are_filtered_and_ordered_before_pagination(
+    client: AsyncClient, session_factory: async_sessionmaker[AsyncSession]
+) -> None:
+    email = "voter@example.edu.gh"
+    await add_member(session_factory, email)
+    admin_headers = await login(client)
+    now = datetime.now(UTC)
+    earlier = await create_poll(
+        client, admin_headers, closes_at=(now + timedelta(hours=3)).isoformat()
+    )
+    later = await create_poll(
+        client, admin_headers, closes_at=(now + timedelta(days=3)).isoformat()
+    )
+    scheduled = await create_poll(
+        client, admin_headers, opens_at=(now + timedelta(hours=4)).isoformat()
+    )
+    await create_poll(client, admin_headers, publish=False)
+    voter_headers = await login(client, email)
+
+    first = await client.get("/api/v1/polls?prioritize_actionable=true&page_size=1")
+    assert first.status_code == 200, first.text
+    assert first.json()["items"][0]["id"] == earlier["id"]
+
+    awaiting = await client.get("/api/v1/polls?awaiting_only=true")
+    assert awaiting.status_code == 200, awaiting.text
+    assert [item["id"] for item in awaiting.json()["items"]] == [earlier["id"], later["id"]]
+
+    voted = await client.put(
+        f"/api/v1/polls/{earlier['id']}/vote",
+        json={"option_ids": [earlier["options"][0]["id"]]},
+        headers=voter_headers,
+    )
+    assert voted.status_code == 200, voted.text
+    awaiting = await client.get("/api/v1/polls?awaiting_only=true&page_size=1")
+    assert awaiting.json()["total"] == 1
+    assert awaiting.json()["items"][0]["id"] == later["id"]
+    all_polls = await client.get("/api/v1/polls?prioritize_actionable=true")
+    assert [item["id"] for item in all_polls.json()["items"]] == [
+        later["id"], earlier["id"], scheduled["id"]
+    ]
+
+
 async def test_confidential_final_ballot_and_hidden_results(
     client: AsyncClient, session_factory: async_sessionmaker[AsyncSession]
 ) -> None:
@@ -128,9 +172,20 @@ async def test_confidential_final_ballot_and_hidden_results(
     assert [option["votes"] for option in stats["options"]] == [1, 0]
     assert stats["named_voters"] is None
     assert sum(point["responses"] for point in stats["timeline"]) == 1
-    csv = await client.get(f"/api/v1/polls/{poll['id']}/export")
-    assert csv.status_code == 200
-    assert "member@example" not in csv.text
+    export_path = f"/api/v1/polls/{poll['id']}/export"
+    exported = await client.get(export_path)
+    assert exported.status_code == 200
+    assert "member@example" not in exported.text
+    selected = await client.get(export_path, params={"fields": "response_count,option,votes"})
+    assert selected.status_code == 200
+    assert list(csv.reader(io.StringIO(selected.text))) == [
+        ["Responses", "1"],
+        [],
+        ["Option", "Votes"],
+        ["YES, I support the industrial action", "1"],
+        ["NO, I do not support the industrial action", "0"],
+    ]
+    assert (await client.get(export_path, params={"fields": "member_name"})).status_code == 422
     async with session_factory() as db:
         ballots = (await db.scalars(select(PollVote))).all()
         assert len(ballots) == 1 and ballots[0].user_id == member_id
@@ -247,6 +302,11 @@ async def test_multiple_choice_revision_after_vote_and_named_visibility(
     assert stats["response_count"] == 1
     assert [item["votes"] for item in stats["options"]] == [0, 0, 1]
     assert stats["named_voters"][0]["option_labels"] == ["Option C"]
+    exported = await client.get(
+        f"/api/v1/polls/{poll['id']}/export", params={"fields": "selected_options"}
+    )
+    assert exported.status_code == 200
+    assert list(csv.reader(io.StringIO(exported.text))) == [["Selected options"], ["Option C"]]
     async with session_factory() as db:
         assert await db.scalar(select(func.count(PollVote.id))) == 1
         assert await db.scalar(select(func.count()).select_from(PollSelection)) == 1

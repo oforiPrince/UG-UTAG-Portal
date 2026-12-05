@@ -1,5 +1,6 @@
 import hashlib
-from typing import Annotated
+from pathlib import PurePath
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
@@ -69,12 +70,20 @@ async def list_media(
     page_size: Annotated[int, Query(ge=1, le=100)] = 30,
     status: str | None = None,
     q: str | None = None,
+    kind: Literal["image", "document"] | None = None,
+    is_private: bool | None = None,
     sort_by: str | None = None,
     sort_dir: Annotated[str, Query(pattern="^(asc|desc)$")] = "asc",
 ) -> Page[MediaView]:
     statement = select(MediaAsset)
     if status:
         statement = statement.where(MediaAsset.status == status)
+    if kind == "image":
+        statement = statement.where(MediaAsset.content_type.startswith("image/"))
+    elif kind == "document":
+        statement = statement.where(~MediaAsset.content_type.startswith("image/"))
+    if is_private is not None:
+        statement = statement.where(MediaAsset.is_private == is_private)
     if q and q.strip():
         pattern = f"%{q.strip()}%"
         statement = statement.where(
@@ -95,7 +104,7 @@ async def list_media(
             "is_private": MediaAsset.is_private,
         },
         default=(MediaAsset.created_at.desc(),),
-    )
+    ).order_by(MediaAsset.id)
     result = await paginate(db, statement, page=page, page_size=page_size)
     return Page[MediaView](
         items=[MediaView.model_validate(item) for item in result.items],
@@ -507,7 +516,10 @@ async def download_media(
 
 @router.get("/{asset_id}/content")
 async def stream_media(
-    asset_id: UUID, db: DbSession, principal: CurrentPrincipal
+    asset_id: UUID,
+    db: DbSession,
+    principal: CurrentPrincipal,
+    v: Literal["w480"] | None = None,
 ) -> StreamingResponse:
     asset = await db.get(MediaAsset, asset_id)
     if asset is None or asset.status != "ready":
@@ -518,20 +530,31 @@ async def stream_media(
         and not {"media.manage", "documents.manage"}.intersection(principal.permissions)
     ):
         raise ApiError(404, "media_not_found", "Media asset not found")
+    storage_key = asset.storage_key
+    content_type = asset.content_type
+    filename = asset.original_filename
+    if v and asset.content_type.startswith("image/"):
+        thumbnail = await db.scalar(
+            select(MediaVariant).where(MediaVariant.asset_id == asset.id, MediaVariant.variant == v)
+        )
+        if thumbnail is not None:
+            storage_key = thumbnail.storage_key
+            content_type = thumbnail.content_type
+            filename = f"{PurePath(filename).stem}.webp"
     try:
         stored = await run_in_threadpool(
             lambda: s3_client().get_object(
                 Bucket=get_settings().media_bucket,
-                Key=asset.storage_key,
+                Key=storage_key,
             )
         )
     except Exception as exc:
         raise ApiError(404, "media_not_found", "Media asset not found") from exc
     return StreamingResponse(
         stored["Body"].iter_chunks(chunk_size=1024 * 1024),
-        media_type=asset.content_type,
+        media_type=content_type,
         headers={
-            "Content-Disposition": f'inline; filename="{safe_filename(asset.original_filename)}"',
+            "Content-Disposition": f'inline; filename="{safe_filename(filename)}"',
             "Cache-Control": "private, no-store",
         },
     )

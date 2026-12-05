@@ -66,6 +66,8 @@ describe("PublicGalleryViewer", () => {
     expect(
       within(dialog).getByRole("link", { name: "Download image 1" }),
     ).toBeTruthy();
+    fireEvent(dialog, new Event("close"));
+    expect(screen.getByRole("dialog")).toBe(dialog);
 
     fireEvent.keyDown(dialog, { key: "ArrowRight" });
 

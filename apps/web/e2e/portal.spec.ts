@@ -63,9 +63,8 @@ test("protected dashboard redirects unauthenticated visitors", async ({
 }) => {
   await page.goto("/dashboard/members");
   await expect(page).toHaveURL(/\/login\?next=%2Fdashboard%2Fmembers/);
-  await expect(
-    page.getByRole("heading", { name: "Welcome!!!" }),
-  ).toBeVisible();
+  await expect(page.getByRole("img", { name: "UG UTAG", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
 });
 
 test("contact form exposes validation errors before submission", async ({
@@ -92,12 +91,12 @@ test("configured member credentials can complete sign in", async ({ page }) => {
   );
 
   await page.goto("/login");
-  await page.getByLabel("University or member email").fill(email!);
+  await page.getByLabel("Email", { exact: true }).fill(email!);
   await page.locator('input[name="password"]').fill(password!);
-  await page.getByRole("button", { name: "Sign in securely" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page).toHaveURL(/\/dashboard/);
   await expect(
-    page.getByText(/^(Member|Executive|Admin) workspace$/),
+    page.getByRole("navigation", { name: "Dashboard sections" }),
   ).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });

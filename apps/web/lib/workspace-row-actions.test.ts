@@ -186,17 +186,6 @@ describe("rowActionsFor", () => {
     expect(administrator.delete?.permission).toBe("records.delete");
   });
 
-  it("keeps analytics view-only", () => {
-    const actions = rowActionsFor(
-      { id: "m1", key: "members", value: 12 },
-      workspaces.analytics,
-      ["analytics.view"],
-    );
-    expect(actions.primary).toEqual([]);
-    expect(actions.secondary).toEqual([]);
-    expect(actions.canUpdate).toBe(false);
-  });
-
   it("does not repeat an action already represented by the list view button", () => {
     const actions = rowActionsFor(
       { id: "document-1" },

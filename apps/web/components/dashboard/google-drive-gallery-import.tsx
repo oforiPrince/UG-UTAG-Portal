@@ -133,10 +133,10 @@ export function GoogleDriveGalleryImport({
             : ""),
       );
       onImported?.(ids, folderUrl.trim(), job.result_json.gallery_version);
-      await queryClient.invalidateQueries({ queryKey: ["galleries"] });
-      await queryClient.invalidateQueries({
-        queryKey: ["ready-public-images"],
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["galleries"] }),
+        queryClient.invalidateQueries({ queryKey: ["media"] }),
+      ]);
     },
     onError: (error) => {
       const message =

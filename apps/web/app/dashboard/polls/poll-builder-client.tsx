@@ -8,7 +8,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock3,
-  Eye,
   FileText,
   Info,
   ListChecks,
@@ -26,6 +25,7 @@ import { useRouter } from "next/navigation";
 import { useDeferredValue, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { DashboardPageHeading } from "@/components/dashboard/dashboard-page-heading";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { api } from "@/lib/api";
@@ -50,25 +50,8 @@ import { cn, formatNumber } from "@/lib/utils";
 import { PollError, PollLoading } from "./poll-ui";
 
 const inputClass =
-  "min-h-12 w-full rounded-xl border border-line bg-panel/65 px-4 text-sm outline-none transition focus:border-coral";
-const steps = [
-  {
-    title: "The question",
-    note: "Give members a clear choice",
-    icon: ListChecks,
-  },
-  { title: "The audience", note: "Decide who has a voice", icon: Users },
-  {
-    title: "Time & trust",
-    note: "Set the window and rules",
-    icon: ShieldCheck,
-  },
-  {
-    title: "Review & launch",
-    note: "See it through a member’s eyes",
-    icon: Eye,
-  },
-];
+  "min-h-12 w-full min-w-0 rounded-xl border border-line bg-panel/65 px-4 text-sm outline-none transition focus:border-coral";
+const steps = ["The question", "The audience", "Time & trust", "Review & launch"];
 const newPoll: PollInput = {
   title: "",
   question: "",
@@ -193,7 +176,7 @@ function AudiencePicker({
       </div>
       {!all ? (
         <>
-          <div className="grid gap-3 sm:grid-cols-[12rem_1fr]">
+          <div className="grid gap-3 sm:grid-cols-[12rem_minmax(0,1fr)]">
             <label className="grid gap-2 text-xs font-bold">
               Find by
               <select
@@ -249,7 +232,7 @@ function AudiencePicker({
                     )
                   }
                   aria-label={`Remove ${labels[audienceKey(rule)] ?? pollAudienceLabels[rule.type]}`}
-                  className="inline-flex items-center gap-2 rounded-full bg-coral/8 px-3 py-2 text-xs font-bold text-coral"
+                  className="inline-flex items-center gap-2 rounded bg-coral/8 px-3 py-2 text-xs font-bold text-coral"
                 >
                   {labels[audienceKey(rule)] ??
                     `${pollAudienceLabels[rule.type]} · unavailable selection`}
@@ -502,69 +485,40 @@ function PollBuilderForm({
   const rules = pollRules(draft);
   const busy = save.isPending;
   return (
-    <div className="mx-auto grid max-w-6xl gap-6">
+    <div className="dashboard-form-page">
       <Link
         href={pollId ? `/dashboard/polls/${pollId}` : "/dashboard/polls"}
         className="inline-flex w-fit items-center gap-2 text-xs font-bold text-muted"
       >
-        <ArrowLeft className="size-4" /> Back to polls
+        <ArrowLeft className="size-4" /> {pollId ? "Back to poll" : "Back to polls"}
       </Link>
-      <header>
-        <p className="eyebrow text-coral">A decision worth making together</p>
-        <h1 className="display-type mt-3 text-3xl sm:text-4xl">
-          {pollId ? "Refine your poll" : "Create a poll"}
-        </h1>
-        <p className="mt-3 text-sm leading-6 text-muted">
-          A clear question. The right people. A trusted voting window.
-        </p>
-      </header>
-      <ol
-        className="grid grid-cols-2 gap-3 lg:grid-cols-4"
-        aria-label="Poll creation steps"
-      >
-        {steps.map((item, index) => {
-          const Icon = item.icon;
-          return (
-            <li
-              key={item.title}
-              className={cn(
-                "rounded-2xl border px-4 py-4",
-                index === step
-                  ? "border-coral/35 bg-coral/5"
-                  : "border-line bg-paper/50",
-              )}
-              aria-current={index === step ? "step" : undefined}
-            >
-              <div className="flex items-center gap-2">
-                <span
-                  className={cn(
-                    "grid size-6 place-items-center rounded-full text-[.65rem] font-bold",
-                    index === step
-                      ? "bg-ink text-paper"
-                      : "bg-ink/5 text-muted",
-                  )}
-                >
-                  {index < step ? <Check className="size-3.5" /> : index + 1}
-                </span>
-                <Icon className="size-4 text-muted" />
-                <b className="text-xs">{item.title}</b>
-              </div>
-              <p className="mt-2 hidden text-[.65rem] text-muted sm:block">
-                {item.note}
-              </p>
-            </li>
-          );
-        })}
+      <DashboardPageHeading description="Set the question, audience, schedule, and privacy before reviewing the ballot.">
+        {pollId ? "Edit poll" : "Create a poll"}
+      </DashboardPageHeading>
+      <ol className="workspace-stepper" aria-label="Poll creation steps">
+        {steps.map((label, index) => (
+          <li
+            key={label}
+            className="workspace-step"
+            aria-current={index === step ? "step" : undefined}
+            data-complete={index < step || undefined}
+          >
+            <span className="workspace-step-node" aria-hidden="true">
+              {index < step ? <Check className="size-3" /> : index + 1}
+            </span>
+            <span className="workspace-step-label">{label}</span>
+          </li>
+        ))}
       </ol>
       <form
-        className="workspace-folio overflow-hidden rounded-[1.6rem]"
+        className="dashboard-form-card workspace-folio rounded-2xl"
         onSubmit={(event) => {
           event.preventDefault();
           if (step < 3 && validate(step)) setStep((value) => value + 1);
           else if (step === 3 && validate(3, true)) setConfirmPublish(true);
         }}
       >
-        <div className="p-6 sm:p-9">
+        <div className="dashboard-form-content">
           {errors.length ? (
             <div
               role="alert"
@@ -880,8 +834,8 @@ function PollBuilderForm({
               </section>
             </div>
           ) : (
-            <div className="grid gap-7 lg:grid-cols-[1.35fr_1fr]">
-              <section className="rounded-2xl border border-line p-6">
+            <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+              <section className="min-w-0 rounded-2xl border border-line p-4 wrap-anywhere sm:p-6">
                 <p className="eyebrow text-coral">Member ballot preview</p>
                 <h2 className="display-type mt-4 text-2xl">{draft.title}</h2>
                 <p className="mt-5 text-base font-semibold leading-7">
@@ -892,7 +846,7 @@ function PollBuilderForm({
                     {draft.description}
                   </p>
                 ) : null}
-                <div className="mt-6 grid gap-3">
+                <div className="mt-6 grid min-w-0 gap-3">
                   {draft.options.map((option, index) => (
                     <div
                       key={index}
@@ -914,7 +868,7 @@ function PollBuilderForm({
                     : `Choose up to ${draft.max_choices} answers.`}
                 </p>
               </section>
-              <aside className="grid content-start gap-5">
+              <aside className="grid min-w-0 content-start gap-5">
                 <div className="rounded-2xl bg-[#10213b] p-6 text-white">
                   <p className="eyebrow text-gold">Ready for your audience</p>
                   <p className="display-type mt-4 text-4xl">
@@ -960,7 +914,7 @@ function PollBuilderForm({
             </div>
           )}
         </div>
-        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line bg-panel/40 px-6 py-5 sm:px-9">
+        <footer className="flex min-w-0 flex-wrap items-center gap-2 rounded-b-xl border-t border-line bg-panel/40 px-[var(--dashboard-form-padding)] py-4">
           <Button
             type="button"
             variant="ghost"
@@ -972,7 +926,7 @@ function PollBuilderForm({
           >
             <ArrowLeft className="size-4" /> Back
           </Button>
-          <div className="flex flex-wrap gap-2">
+          <div className="ml-auto flex min-w-0 flex-wrap justify-end gap-2">
             <Button
               type="button"
               variant="outline"

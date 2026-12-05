@@ -94,7 +94,6 @@ names them in a `sections` field so an empty block means "no data" rather than
 | Upcoming events | Everyone; restricted to published events without `events.manage` |
 | Unread updates and recent notifications | Everyone; scoped to the signed-in member |
 | Recent activity ledger | `audit.view` |
-| Association pulse chart | `audit.view` or `analytics.view` |
 | Own executive appointment | Shown when the member holds an active appointment |
 
 ## Documents, communications and operations
@@ -114,7 +113,7 @@ names them in a `sections` field so an empty block means "no data" rather than
 | Advertising placements | Complete | Placement CRUD and creative dimensions |
 | Advertising plans | Complete | Plan CRUD, pricing, duration and activation |
 | Advertising orders | Complete | Order CRUD with searchable advertiser, plan and campaign pickers |
-| Analytics, audit and background jobs | Complete | These are new workspaces beyond the old dashboard |
+| Activity log | Complete | Audit records are available under Settings with the audit permission |
 | Portal settings and feature flags | Complete | These are new permission-protected workspaces beyond the old dashboard |
 
 ## Searchable lookup rule

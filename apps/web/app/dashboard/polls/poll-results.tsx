@@ -2,6 +2,7 @@
 
 import { Activity, BarChart3, Users } from "lucide-react";
 import { useReducedMotion } from "motion/react";
+import { useState } from "react";
 import {
   Area,
   AreaChart,
@@ -12,8 +13,12 @@ import {
   YAxis,
 } from "recharts";
 
+import {
+  DashboardRowNumber,
+  DashboardRowNumberHeader,
+} from "@/components/dashboard/dashboard-row-number";
 import { type Poll, type PollResults } from "@/lib/polls";
-import { formatNumber } from "@/lib/utils";
+import { formatDirectoryName, formatNumber } from "@/lib/utils";
 
 import { PollLiveLabel } from "./poll-ui";
 
@@ -232,45 +237,84 @@ export function PollResultsPanel({
           </div>
         </section>
       ) : null}
-      {results.named_voters !== null ? (
-        <section
-          data-poll-result
-          className="workspace-folio min-w-0 rounded-[1.5rem] p-6 sm:p-7"
-        >
-          <h3 className="flex items-center gap-2 text-sm font-black">
-            <BarChart3 className="size-4 text-coral" /> Named ballot record
-          </h3>
-          <p className="mt-2 text-xs text-muted">
-            Visible to authorized organizers under this poll’s named-ballot
-            rule.
-          </p>
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full min-w-80 text-left text-xs">
-              <thead>
-                <tr className="border-b border-line text-muted">
-                  <th className="py-3 pr-4 font-semibold">Member</th>
-                  <th className="py-3 font-semibold">Choices</th>
-                </tr>
-              </thead>
-              <tbody>
-                {results.named_voters.map((voter, index) => (
-                  <tr
-                    className="border-b border-line/60"
-                    key={`${voter.member_name}:${index}`}
-                  >
-                    <td className="py-3 pr-4 align-top font-semibold">
-                      {voter.member_name}
-                    </td>
-                    <td className="py-3 leading-5">
-                      {voter.option_labels.join("; ")}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      ) : null}
+      {results.named_voters !== null && (
+        <NamedBallotTable key={poll.id} voters={results.named_voters} print={print} />
+      )}
     </div>
+  );
+}
+
+function NamedBallotTable({
+  voters,
+  print,
+}: {
+  voters: NonNullable<PollResults["named_voters"]>;
+  print: boolean;
+}) {
+  const [search, setSearch] = useState("");
+  const [choice, setChoice] = useState("");
+  const choices = [...new Set(voters.flatMap((voter) => voter.option_labels))].sort();
+  const needle = search.trim().toLowerCase();
+  const visible = print ? voters : voters.filter((voter) =>
+    voter.member_name.toLowerCase().includes(needle) &&
+    (!choice || voter.option_labels.includes(choice)),
+  );
+
+  return (
+    <section data-poll-result className="workspace-folio min-w-0 rounded-[1.5rem] p-6 sm:p-7">
+      <h3 className="flex items-center gap-2 text-sm font-black">
+        <BarChart3 aria-hidden="true" className="size-4 text-coral" /> Named ballot record
+      </h3>
+      <p className="mt-2 text-xs text-muted">
+        Visible to authorized organizers under this poll’s named-ballot rule.
+      </p>
+      {!print && voters.length > 0 && (
+        <div className="print-hidden mt-4 grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1.5 text-xs font-semibold">
+            Search ballot members
+            <input type="search" value={search} onChange={(event) => setSearch(event.target.value)}
+              className="min-h-11 min-w-0 rounded-lg border border-line bg-panel px-3 text-sm font-normal" />
+          </label>
+          <label className="grid gap-1.5 text-xs font-semibold">
+            Ballot choice
+            <select value={choice} onChange={(event) => setChoice(event.target.value)}
+              className="min-h-11 min-w-0 rounded-lg border border-line bg-panel px-3 text-sm font-normal">
+              <option value="">All choices</option>
+              {choices.map((label) => <option key={label} value={label}>{label}</option>)}
+            </select>
+          </label>
+          <p role="status" className="text-xs text-muted sm:col-span-2">
+            {visible.length} of {voters.length} ballots
+          </p>
+        </div>
+      )}
+      {visible.length ? (
+        <div role="region" tabIndex={0} aria-label="Named ballots scroll area"
+          className="dashboard-grid-scroll scrollbar-subtle mt-4 rounded-lg border border-line">
+          <table aria-label="Named ballots" className="dashboard-data-grid w-full min-w-80 text-left text-xs">
+            <thead>
+              <tr>
+                <DashboardRowNumberHeader className="dashboard-grid-index" />
+                <th scope="col" className="dashboard-grid-record px-3 py-3">Member</th>
+                <th scope="col" className="px-3 py-3">Choices</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((voter, index) => (
+                <tr key={`${voter.member_name}:${index}`}>
+                  <DashboardRowNumber number={index + 1} className="dashboard-grid-index" />
+                  <th scope="row" className="dashboard-grid-record px-3 py-3 text-left font-semibold">{formatDirectoryName(voter.member_name)}</th>
+                  <td className="px-3 py-3 leading-5">{voter.option_labels.join("; ")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="mt-4 text-sm text-muted">
+          {voters.length ? "No ballots match the current filters." : "No named ballots have been recorded."}
+        </p>
+      )}
+    </section>
   );
 }

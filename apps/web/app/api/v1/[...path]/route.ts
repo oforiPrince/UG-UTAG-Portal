@@ -51,6 +51,13 @@ async function proxy(request: NextRequest, context: RouteContext) {
     const responseHeaders = new Headers(upstream.headers);
     for (const header of HOP_BY_HOP_HEADERS) responseHeaders.delete(header);
     responseHeaders.delete("content-encoding");
+    if (incoming.protocol === "https:" && responseHeaders.has("set-cookie")) {
+      const cookies = responseHeaders.getSetCookie();
+      responseHeaders.delete("set-cookie");
+      for (const cookie of cookies) {
+        responseHeaders.append("set-cookie", /;\s*secure(?:;|$)/i.test(cookie) ? cookie : `${cookie}; Secure`);
+      }
+    }
 
     return new Response(upstream.body, {
       status: upstream.status,

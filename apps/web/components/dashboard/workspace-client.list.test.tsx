@@ -1,5 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WorkspaceClient } from "@/components/dashboard/workspace-client";
@@ -72,11 +79,13 @@ describe("workspace list chrome", () => {
       await screen.findByRole("button", { name: "Create member" }),
     ).toBeTruthy();
     expect(screen.getByPlaceholderText("Search members")).toBeTruthy();
-    expect(screen.getByText("21 members on file")).toBeTruthy();
+    expect(await screen.findByText("21 members on file")).toBeTruthy();
     expect(screen.getByRole("table", { name: "All members" })).toBeTruthy();
     expect(screen.getByText("ama@example.com")).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "Member" })).toBeTruthy();
-    expect(screen.getByRole("columnheader", { name: "Email" })).toBeTruthy();
+    expect(within(screen.getByRole("columnheader", { name: "Member" }))
+      .getByRole("button", { name: "Email" })).toBeTruthy();
+    expect(screen.queryByRole("columnheader", { name: "Email" })).toBeNull();
     expect(screen.getByRole("columnheader", { name: "Rank" })).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "Status" })).toBeTruthy();
     expect(screen.queryByRole("columnheader", { name: "School" })).toBeNull();
@@ -85,14 +94,174 @@ describe("workspace list chrome", () => {
     );
     expect(screen.getByRole("button", { name: "View" }).textContent).toBe("");
     expect(
-      screen.queryByRole("heading", { name: "All members" }),
-    ).toBeNull();
+      screen.getByRole("heading", { level: 1, name: "All members" }),
+    ).toBeTruthy();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(
       screen.queryByRole("heading", { name: "Ama Owusu" }),
     ).toBeNull();
     expect(
       screen.queryByText(/One account directory for members and administrators/),
     ).toBeNull();
+  });
+
+  it("restores personal columns while enforcing the signed-in account’s permissions", async () => {
+    const user = { id: "table-operator", permissions: ["members.view", "members.credentials"] };
+    vi.mocked(api).mockImplementation((async (path: string) => {
+      if (path === "/api/v1/auth/me") return user;
+      if (path === "/api/v1/public/capabilities") return {};
+      return { items: [{ id: "member-1", full_name: "Ama Owusu", email_verified: true }] };
+    }) as typeof api);
+    const first = renderWorkspace();
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "Columns" }));
+    const picker = screen.getByRole("group", { name: "Visible columns" });
+    expect(within(picker).queryByRole("checkbox", { name: /^Email$/ })).toBeNull();
+    fireEvent.click(within(picker).getByRole("checkbox", { name: "Email verified" }));
+    expect(await screen.findByRole("columnheader", { name: "Email verified" })).toBeTruthy();
+    first.unmount();
+
+    const second = renderWorkspace();
+    expect(await screen.findByRole("columnheader", { name: "Email verified" })).toBeTruthy();
+    second.unmount();
+    user.permissions = ["members.view"];
+    renderWorkspace();
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "Columns" }));
+    expect(screen.queryByRole("checkbox", { name: "Email verified" })).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Email verified" })).toBeNull();
+    expect(screen.getByRole("columnheader", { name: "Member" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Unverified" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reset columns" }));
+    expect(screen.getByRole("columnheader", { name: "Rank" })).toBeTruthy();
+  });
+
+  it("uses the organization catalog and combines server-backed member filters", async () => {
+    const unitId = "dc973586-640d-4f2d-a91f-7f59ec3ed248";
+    vi.mocked(api).mockImplementation((async (path: string) => {
+      if (path === "/api/v1/auth/me") return { id: "filtered-operator", permissions: ["members.view"] };
+      if (path === "/api/v1/public/capabilities") return {};
+      if (path.startsWith("/api/v1/organization/units")) {
+        return [{ id: unitId, name: "School of Social Sciences", unit_type: "school" }];
+      }
+      return { items: [{ id: "member-1", full_name: "Ama Owusu" }], page: 1, total: 1, pages: 1 };
+    }) as typeof api);
+    renderWorkspace();
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    fireEvent.click(screen.getByLabelText(/^Organization unit,/));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "School of Social Sciences · School" }));
+    fireEvent.click(screen.getByLabelText(/^Academic rank,/));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Senior lecturer" }));
+    await waitFor(() => expect(vi.mocked(api).mock.calls.some(([path]) => {
+      const params = new URL(path, "http://localhost").searchParams;
+      return params.get("unit_id") === unitId && params.get("academic_rank") === "Senior Lecturer" && params.get("page") === "1";
+    })).toBe(true));
+  });
+
+  it("numbers server-paginated rows in the filtered order returned by the API", async () => {
+    const members = Array.from({ length: 36 }, (_, index) => ({
+      id: `member-${index + 1}`,
+      full_name: `Member ${index + 1}`,
+      email: `member-${index + 1}@example.com`,
+      status: index % 2 === 0 ? "active" : "suspended",
+    }));
+
+    vi.mocked(api).mockImplementation((async (path: string) => {
+      if (path === "/api/v1/auth/me") {
+        return { id: "admin-1", permissions: ["members.view"] };
+      }
+      if (path === "/api/v1/public/capabilities") {
+        return { email_delivery: false, sms_delivery: false };
+      }
+      const params = new URLSearchParams(path.split("?")[1]);
+      const status = params.get("status");
+      const page = Number(params.get("page"));
+      const pageSize = Number(params.get("page_size"));
+      const offset = (page - 1) * pageSize;
+      const results = members.filter(
+        (member) => !status || member.status === status,
+      );
+      if (params.get("sort_dir") === "desc") {
+        results.sort((a, b) => b.full_name.localeCompare(a.full_name));
+      }
+      return {
+        items: results.slice(offset, offset + pageSize),
+        page,
+        page_size: pageSize,
+        total: results.length,
+        pages: Math.ceil(results.length / pageSize),
+      };
+    }) as typeof api);
+
+    renderWorkspace(workspaces.members);
+
+    const table = within(
+      await screen.findByRole("table", { name: "All members" }),
+    );
+    expect(table.getAllByRole("columnheader")[0]).toBe(
+      table.getByRole("columnheader", { name: "Row number" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    fireEvent.click(screen.getByLabelText(/^Status,/));
+    fireEvent.click(screen.getByRole("checkbox", { name: /^Active(?: \(\d+\))?$/i }));
+    await screen.findByText("18 members matching current filters");
+    fireEvent.click(screen.getByRole("button", { name: "Member" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Member" }));
+
+    await waitFor(() => expect(screen.getAllByRole("row")[1].textContent).toContain("Member 9"));
+    const sortedTable = within(screen.getByRole("table"));
+    const sortedFirstRow = sortedTable.getAllByRole("row")[1];
+    expect(sortedFirstRow.textContent).toContain("Member 9");
+    expect(within(sortedFirstRow).getAllByRole("cell")[0].textContent).toBe("1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await screen.findByText("Page 2 of 2");
+    await waitFor(() => expect(screen.getAllByRole("row")[1].textContent).toContain("Member 13"));
+    const firstRow = screen.getAllByRole("row")[1];
+    expect(firstRow.textContent).toContain("Member 13");
+    expect(within(firstRow).getAllByRole("cell")[0].textContent).toBe("16");
+  });
+
+  it("numbers client-paginated rows after filtering and sorting", async () => {
+    const campaigns = Array.from({ length: 20 }, (_, index) => ({
+      id: `campaign-${index + 1}`,
+      title: `Campaign ${String(index + 1).padStart(2, "0")}`,
+      status: index < 18 ? "active" : "draft",
+    }));
+
+    vi.mocked(api).mockImplementation((async (path: string) => {
+      if (path === "/api/v1/auth/me") {
+        return { id: "admin-1", permissions: ["adverts.view"] };
+      }
+      if (path === "/api/v1/public/capabilities") {
+        return { email_delivery: false, sms_delivery: false };
+      }
+      return { items: campaigns };
+    }) as typeof api);
+
+    renderWorkspace(workspaces.adverts);
+
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    fireEvent.click(screen.getByLabelText(/^Status,/));
+    fireEvent.click(screen.getByRole("checkbox", { name: /^Active(?: \(\d+\))?$/i }));
+    const sort = screen.getByRole("button", { name: "Campaign" });
+    fireEvent.click(sort);
+    fireEvent.click(sort);
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+
+    const [, ...rows] = screen.getAllByRole("row");
+    expect(rows).toHaveLength(3);
+    const rowCells = rows.map((row) => within(row).getAllByRole("cell"));
+    expect(rowCells.map((cells) => cells[0].textContent)).toEqual([
+      "16", "17", "18",
+    ]);
+    expect(rows.map((row) => within(row).getByRole("rowheader").textContent)).toEqual([
+      "Campaign 03",
+      "Campaign 02",
+      "Campaign 01",
+    ]);
   });
 
   it("renders executive appointments as a dense table without a duplicate page intro", async () => {
@@ -130,7 +299,7 @@ describe("workspace list chrome", () => {
       await screen.findByRole("button", { name: "Add appointment" }),
     ).toBeTruthy();
     expect(
-      screen.getByRole("table", { name: "Executive appointments" }),
+      await screen.findByRole("table", { name: "Executive appointments" }),
     ).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "Position" })).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "Current" })).toBeTruthy();
@@ -147,8 +316,9 @@ describe("workspace list chrome", () => {
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     expect(screen.getByRole("menuitem", { name: "End appointment" })).toBeTruthy();
     expect(
-      screen.queryByRole("heading", { name: "Executive appointments" }),
-    ).toBeNull();
+      screen.getByRole("heading", { level: 1, name: "Executive appointments" }),
+    ).toBeTruthy();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(
       screen.queryByRole("heading", { name: "Kwame Mensah" }),
     ).toBeNull();
@@ -198,7 +368,7 @@ describe("workspace list chrome", () => {
     expect(
       await screen.findByRole("button", { name: "New campaign" }),
     ).toBeTruthy();
-    expect(screen.getByRole("table")).toBeTruthy();
+    expect(await screen.findByRole("table")).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "Campaign" })).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "Status" })).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "Schedule" })).toBeTruthy();
@@ -232,42 +402,6 @@ describe("workspace list chrome", () => {
     ).toBeTruthy();
   });
 
-  it("presents analytics as grouped snapshot KPIs instead of catalog cards", async () => {
-    vi.mocked(api).mockImplementation((async (path: string) => {
-      if (path === "/api/v1/auth/me") {
-        return { id: "admin-1", permissions: ["analytics.view"] };
-      }
-      if (path === "/api/v1/public/capabilities") {
-        return { email_delivery: false, sms_delivery: false };
-      }
-      return {
-        generated_at: "2026-09-03T20:02:00Z",
-        members: { total: 21, active: 21, new_30_days: 1 },
-        content: { published_articles: 1, documents: 2 },
-        events: { total: 1, registrations: 2 },
-      };
-    }) as typeof api);
-
-    renderWorkspace(workspaces.analytics);
-
-    expect(await screen.findByText(/Snapshot as of/)).toBeTruthy();
-    expect(screen.getAllByRole("heading", { name: "Members" }).length).toBeGreaterThan(
-      0,
-    );
-    expect(screen.getAllByRole("heading", { name: "Content" }).length).toBeGreaterThan(
-      0,
-    );
-    expect(screen.getAllByRole("heading", { name: "Events" }).length).toBeGreaterThan(
-      0,
-    );
-    expect(screen.getByText("New in 30 days")).toBeTruthy();
-    expect(screen.getByText("Published articles")).toBeTruthy();
-    expect(screen.queryByPlaceholderText("Search metrics")).toBeNull();
-    expect(screen.queryByText("Generated At")).toBeNull();
-    expect(screen.queryByRole("button", { name: "View" })).toBeNull();
-    expect(screen.queryByText("metrics on file")).toBeNull();
-  });
-
   it("presents audit entries as a dense log table", async () => {
     vi.mocked(api).mockImplementation((async (path: string) => {
       if (path === "/api/v1/auth/me") {
@@ -293,6 +427,7 @@ describe("workspace list chrome", () => {
             resource_type: "notification",
             outcome: "success",
             created_at: "2026-09-03T19:58:00Z",
+            reason: "Duplicate notification",
           },
         ],
         page: 1,
@@ -309,13 +444,13 @@ describe("workspace list chrome", () => {
     expect(screen.getByRole("columnheader", { name: "Time" })).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "Outcome" })).toBeTruthy();
     expect(screen.queryByRole("columnheader", { name: "Subject" })).toBeNull();
-    expect(screen.getByText("Chat Conversation Read")).toBeTruthy();
+    expect(await screen.findByText(/^chat conversation read$/i)).toBeTruthy();
     expect(screen.getByText("Conversation")).toBeTruthy();
     expect(screen.getAllByText("Success")[0]?.className).toContain("w-fit");
     expect(screen.getByPlaceholderText("Search audit entries")).toBeTruthy();
-    expect(
-      screen.getAllByRole("button", { name: "View" })[0]?.className,
-    ).toContain("h-7");
+    const viewButtons = screen.getAllByRole("button", { name: "View" });
+    expect(viewButtons).toHaveLength(1);
+    expect(viewButtons[0]?.closest("tr")?.textContent).toMatch(/notification deleted/i);
     expect(
       screen.queryByRole("heading", { name: "Chat Conversation Read" }),
     ).toBeNull();

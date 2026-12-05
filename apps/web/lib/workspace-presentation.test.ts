@@ -68,9 +68,7 @@ describe("workspace presentation registry", () => {
   it("opens documents in the document preview without replacing their record route", () => {
     const document = { id: "document-id" };
 
-    expect(workspacePresentations.documents.viewHref?.(document)).toBe(
-      "/dashboard/documents/document-id/preview",
-    );
+    expect(workspacePresentations.documents.listPreviewKind).toBe("document");
     expect(workspacePresentations.documents.detailHref?.(document)).toBe(
       "/dashboard/documents/document-id",
     );
@@ -189,8 +187,7 @@ describe("workspace presentation registry", () => {
     }
   });
 
-  it("presents analytics as a snapshot dashboard and audit as a dense log", () => {
-    expect(workspacePresentations.analytics.listVariant).toBe("analytics");
+  it("presents audit as a dense log", () => {
     expect(workspacePresentations.audit.listVariant).toBe("table");
     expect(workspaces.audit.columns.map((column) => column.label)).toEqual([
       "Actor",

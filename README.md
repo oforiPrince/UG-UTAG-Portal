@@ -11,7 +11,7 @@ The complete product, architecture, security, delivery, migration, and acceptanc
 - Responsive public site: home, mandate, leadership, news, events, resources, gallery, search, contact, SEO metadata, PWA shell, and constrained-connectivity fallback.
 - Secure account journeys: invitations, login, logout, session management, CSRF protection, password changes and reset links.
 - Bulk member onboarding: downloadable Excel template, row-by-row preview, staff-ID temporary passwords, mandatory first-login password change, and automatic UTAG, school, and department chats.
-- Role-aware dashboard: Association Pulse, member and executive management, organization structure, editorial workflows, announcements, events and registration, documents, media, galleries, notifications, encrypted direct/group chat, advertising, analytics, audit, settings, and background jobs.
+- Role-aware dashboard: member and executive management, organization structure, editorial workflows, announcements, events and registration, documents, media, galleries, notifications, encrypted direct/group chat, advertising, audit, and settings.
 - Live data across dashboard pages through authenticated WebSockets, Redis Pub/Sub, transactional outbox events, query invalidation, reconnect backoff, and full resync after reconnect.
 - Targeted member polls: single/multiple choices, fixed voting rolls, configurable GMT schedules, confidential or named ballots, live participation statistics, reminders, and CSV/print reports. See [Polls & Decisions](docs/POLLS_AND_DECISIONS.md) for operation and rollout.
 - File security: presigned quarantine uploads, declared and actual checksum validation, ClamAV streaming scan, private delivery links, image verification, and generated WebP variants.
@@ -35,18 +35,19 @@ docker-compose.yml     Complete local/on-prem service topology
 1. Copy `.env.example` to `.env`.
 2. Replace every value marked `change-me`, `replace-me`, or `replace-with…`.
 3. Set `BOOTSTRAP_ADMIN_EMAIL` and a strong `BOOTSTRAP_ADMIN_PASSWORD` for the first start only.
-4. Leave `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_WS_URL` empty when Caddy serves the web and API on one domain. Set them before building only when the browser must use a separate API origin.
-5. Start the services:
+4. Start the development services:
 
 ```bash
-docker compose --profile local up --build
+make dev
 ```
 
-The web portal is available at `http://localhost:3000`, the API at `http://localhost:8000`, and development API documentation at `http://localhost:8000/docs`.
+Open the dev web at `http://127.0.0.1:3001` and the API docs at `http://127.0.0.1:8001/docs`. `make restart` restarts the dev services, and `make down` stops them while keeping the PostgreSQL volume `ug-utag-portal-dev_portal_postgres`.
+
+For phone testing, run ngrok on the host with an access policy and `http://127.0.0.1:3001` as its upstream. Keep the ngrok agent running across Docker restarts. The fixed web port and same-origin API and WebSocket routes let desktop and phone share the dev database.
 
 After the administrator can sign in, remove the two bootstrap administrator values and restart the API. Seeding is idempotent and never resets an existing password.
 
-For a public TLS edge, set `SITE_DOMAIN` and `ACME_EMAIL`, then run:
+For a public TLS edge, set `SITE_DOMAIN` and `ACME_EMAIL`. Leave `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_WS_URL` empty when Caddy serves both web and API on one domain.
 
 Production deliberately does not start the bundled development MinIO or ClamAV
 containers. Configure a maintained S3-compatible object store in
@@ -65,7 +66,7 @@ Backend:
 
 ```bash
 cp apps/api/.env.example apps/api/.env
-docker compose --profile local up -d postgres redis rabbitmq minio minio-init clamav
+make dev-infra
 make api-install
 make migrate
 cd apps/api && .venv/bin/python -m utag_api.cli seed

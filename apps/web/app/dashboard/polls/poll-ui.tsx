@@ -4,13 +4,13 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   Clock3,
-  LoaderCircle,
   Radio,
   RefreshCw,
   Vote,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { DashboardLoading } from "@/components/dashboard/dashboard-status";
 import { useRealtime } from "@/components/realtime-provider";
 import { Button } from "@/components/ui/button";
 import { type Poll, type PollStatus } from "@/lib/polls";
@@ -21,7 +21,7 @@ export function PollStatusBadge({ status }: { status: PollStatus }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[.65rem] font-bold",
+        "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold",
         status === "open" ? "bg-sky/10 text-coral" : "bg-ink/5 text-muted",
       )}
     >
@@ -38,17 +38,7 @@ export function PollStatusBadge({ status }: { status: PollStatus }) {
 }
 
 export function PollLoading({ label = "Loading polls…" }: { label?: string }) {
-  return (
-    <div
-      className="workspace-folio grid min-h-80 place-items-center rounded-3xl p-10"
-      role="status"
-    >
-      <span className="grid justify-items-center gap-3 text-sm text-muted">
-        <LoaderCircle className="size-6 animate-spin text-coral" />
-        {label}
-      </span>
-    </div>
-  );
+  return <DashboardLoading label={label} />;
 }
 
 export function PollError({

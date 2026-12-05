@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  additionalDetailEntries,
   detailFieldValue,
   visibleDetailEntries,
   workspaceDetails,
@@ -46,5 +47,20 @@ describe("workspace detail field sets", () => {
     expect(
       entries.some((entry) => entry.field.key === "publication_status"),
     ).toBe(true);
+  });
+
+  it("returns only populated, permitted fields beyond the list", () => {
+    const unit = {
+      name: "School of Languages",
+      parent_name: "College of Humanities",
+      unit_type: "school",
+      is_active: false,
+      member_count: 0,
+      code: "  ",
+    };
+    const listed = new Set(["name", "parent_name", "unit_type", "is_active"]);
+    expect(additionalDetailEntries(unit, workspaceDetails.organization, [], listed)).toEqual([]);
+    expect(additionalDetailEntries(unit, workspaceDetails.organization, ["organization.manage"], listed))
+      .toEqual([{ field: { key: "member_count", label: "Members" }, value: 0 }]);
   });
 });

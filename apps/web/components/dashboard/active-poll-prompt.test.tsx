@@ -119,7 +119,16 @@ describe("ActivePollPrompt", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("does not interrupt a voted member or any poll workspace", async () => {
+  it("leaves routine polls in the Overview action list", async () => {
+    mockedApi.mockResolvedValue({
+      items: [poll({ closes_at: new Date(Date.now() + 172_800_000).toISOString() })],
+    });
+    renderPrompt();
+    await waitFor(() => expect(mockedApi).toHaveBeenCalledOnce());
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("does not interrupt a voted member or work on another page", async () => {
     mockedApi.mockResolvedValue({
       items: [poll({ has_voted: true, can_vote: false })],
       page: 1,
@@ -140,7 +149,7 @@ describe("ActivePollPrompt", () => {
       total: 1,
       pages: 1,
     });
-    renderPrompt("/dashboard/polls/new");
+    renderPrompt("/dashboard/settings/system");
     await waitFor(() => expect(mockedApi).not.toHaveBeenCalled());
     expect(screen.queryByRole("dialog")).toBeNull();
   });

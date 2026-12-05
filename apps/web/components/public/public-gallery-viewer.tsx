@@ -3,11 +3,12 @@
 import { ChevronLeft, ChevronRight, Download, Expand, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
-import { publicMediaUrl } from "@/lib/public-media";
+import { publicMediaUrl, type PublicMediaVariant } from "@/lib/public-media";
 
 export type PublicGalleryImage = {
   id: string;
   url: string;
+  use_original_url?: boolean;
   alt_text: string | null;
   caption: string | null;
   credit: string | null;
@@ -20,6 +21,12 @@ type PublicGalleryViewerProps = {
   galleryTitle: string;
   images: PublicGalleryImage[];
 };
+
+function imageSource(image: PublicGalleryImage, variant: PublicMediaVariant) {
+  return image.use_original_url
+    ? image.url
+    : (publicMediaUrl(image.id, variant) ?? image.url);
+}
 
 function imageAlt(image: PublicGalleryImage, galleryTitle: string) {
   return image.alt_text ?? image.caption ?? galleryTitle;
@@ -75,7 +82,7 @@ function GalleryLightbox({
     ];
     preload.forEach((image) => {
       const nextImage = new window.Image();
-      nextImage.src = publicMediaUrl(image.id, "w1600") ?? image.url;
+      nextImage.src = imageSource(image, "w1600");
     });
   }, [activeIndex, images, total]);
 
@@ -85,7 +92,10 @@ function GalleryLightbox({
       aria-describedby={statusId}
       aria-labelledby={titleId}
       className="m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-transparent p-0 text-white backdrop:bg-[#06111f]/96 backdrop:backdrop-blur-sm"
-      onClose={onDismiss}
+      onClose={(event) => {
+        // A close event from effect cleanup can arrive after the dialog reopens.
+        if (!event.currentTarget.open) onDismiss();
+      }}
       onKeyDown={(event) => {
         if (event.key === "ArrowLeft") {
           event.preventDefault();
@@ -179,7 +189,7 @@ function GalleryLightbox({
             className="max-h-full max-w-full select-none object-contain shadow-[0_24px_80px_rgb(0_0_0_/_48%)] motion-safe:animate-[gallery-image-in_220ms_ease-out]"
             decoding="async"
             draggable={false}
-            src={publicMediaUrl(current.id, "w1600") ?? current.url}
+            src={imageSource(current, "w1600")}
           />
 
           {total > 1 ? (
@@ -260,7 +270,7 @@ function GalleryLightbox({
                           alt=""
                           aria-hidden="true"
                           className="h-full w-full object-cover"
-                          src={publicMediaUrl(image.id, "w480") ?? image.url}
+                          src={imageSource(image, "w480")}
                         />
                       </button>
                     );
@@ -291,10 +301,10 @@ export function PublicGalleryViewer({
   images,
 }: PublicGalleryViewerProps) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const openerRef = useRef<HTMLElement | null>(null);
+  const openerRef = useRef<HTMLButtonElement | null>(null);
 
-  function openViewer(index: number) {
-    openerRef.current = document.activeElement as HTMLElement | null;
+  function openViewer(index: number, opener: HTMLButtonElement) {
+    openerRef.current = opener;
     setActiveIndex(index);
   }
 
@@ -314,7 +324,7 @@ export function PublicGalleryViewer({
             <button
               aria-label={`Open image ${index + 1} of ${images.length}`}
               className="group relative block w-full cursor-zoom-in overflow-hidden bg-[#edf2f7] text-left focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
-              onClick={() => openViewer(index)}
+              onClick={(event) => openViewer(index, event.currentTarget)}
               type="button"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -324,8 +334,12 @@ export function PublicGalleryViewer({
                 decoding="async"
                 loading="lazy"
                 sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
-                src={publicMediaUrl(image.id, "w960") ?? image.url}
-                srcSet={`${publicMediaUrl(image.id, "w480") ?? image.url} 480w, ${publicMediaUrl(image.id, "w960") ?? image.url} 960w, ${publicMediaUrl(image.id, "w1600") ?? image.url} 1600w`}
+                src={imageSource(image, "w960")}
+                srcSet={
+                  image.use_original_url
+                    ? undefined
+                    : `${imageSource(image, "w480")} 480w, ${imageSource(image, "w960")} 960w, ${imageSource(image, "w1600")} 1600w`
+                }
               />
               <span className="pointer-events-none absolute right-3 bottom-3 inline-flex items-center gap-2 rounded-full border border-white/30 bg-[#07182c]/76 px-3 py-2 text-[.68rem] font-extrabold tracking-[.08em] text-white uppercase opacity-0 shadow-lg backdrop-blur-md transition group-hover:opacity-100 group-focus-visible:opacity-100">
                 <Expand aria-hidden="true" className="size-3.5" /> View

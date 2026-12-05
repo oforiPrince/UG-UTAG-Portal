@@ -41,6 +41,7 @@ export function Button({
   return (
     <Component
       className={cn(buttonVariants({ variant, size }), className)}
+      data-ui-button=""
       {...props}
     />
   );

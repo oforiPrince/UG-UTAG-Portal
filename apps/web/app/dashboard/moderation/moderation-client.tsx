@@ -3,8 +3,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
 import {
+  ArrowLeft,
   ArrowUpRight,
   CheckCircle2,
+  ClipboardCheck,
   Clock3,
   Eye,
   FileWarning,
@@ -13,12 +15,21 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { DashboardOverlay } from "@/components/dashboard/dashboard-overlay";
+import { DashboardPageHeading } from "@/components/dashboard/dashboard-page-heading";
+import { DashboardLoading } from "@/components/dashboard/dashboard-status";
+import { PublishingPreview } from "@/components/dashboard/publishing-preview-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { api } from "@/lib/api";
+import {
+  type ModerationKind,
+  moderationEditHref,
+} from "@/lib/moderation-links";
 import { humanize } from "@/lib/utils";
 
 type ModerationStatus =
@@ -32,14 +43,13 @@ type ModerationStatus =
 type ModerationDecision = "approve" | "changes_requested" | "withdraw";
 type ModerationItem = {
   id: string;
-  kind: "news" | "announcement" | "event" | "document" | "gallery";
+  kind: ModerationKind;
   title: string;
   summary: string;
   status: string;
   updated_at: string;
   version: number | null;
   public_url: string | null;
-  workspace_url: string;
 };
 
 const filters: { value: ModerationStatus; label: string }[] = [
@@ -50,21 +60,26 @@ const filters: { value: ModerationStatus; label: string }[] = [
   { value: "all", label: "All content" },
 ];
 
-function previewUrl(item: ModerationItem) {
-  if (item.kind === "document") {
-    return `/dashboard/documents/${item.id}/preview`;
-  }
-  return `/dashboard/preview/${item.kind}/${item.id}`;
-}
-
 export function ModerationClient() {
   const queryClient = useQueryClient();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const previewKey = searchParams.get("review");
+  const previewHeading = useRef<HTMLHeadingElement>(null);
+  const previewOpener = useRef<HTMLButtonElement | null>(null);
+  const queueHeading = useRef<HTMLHeadingElement>(null);
   const [status, setStatus] = useState<ModerationStatus>("review");
   const [decision, setDecision] = useState<{
     item: ModerationItem;
     value: ModerationDecision;
+    opener: HTMLElement;
   }>();
   const [note, setNote] = useState("");
+  const user = useQuery({
+    queryKey: ["auth", "me"],
+    queryFn: () => api<{ permissions: string[] }>("/api/v1/auth/me"),
+    staleTime: 60_000,
+  });
   const queue = useQuery({
     queryKey: ["moderation"],
     queryFn: () => api<ModerationItem[]>("/api/v1/moderation"),
@@ -84,6 +99,41 @@ export function ModerationClient() {
       }, {}),
     [queue.data],
   );
+  const selected = queue.data?.find((item) => `${item.kind}:${item.id}` === previewKey);
+  const selectedKey = selected && `${selected.kind}:${selected.id}`;
+  const selectedEditHref = selected && moderationEditHref(
+    selected.kind, selected.id, user.data?.permissions ?? [],
+  );
+
+  function setPreview(item: ModerationItem | null) {
+    const key = item ? `${item.kind}:${item.id}` : null;
+    if (key === previewKey) return;
+    const params = new URLSearchParams(searchParams.toString());
+    if (key) params.set("review", key);
+    else params.delete("review");
+    const query = params.toString();
+    const href = query ? `${pathname}?${query}` : pathname;
+    if (key && !previewKey) window.history.pushState(null, "", href);
+    else window.history.replaceState(null, "", href);
+  }
+
+  useLayoutEffect(() => {
+    if (selectedKey) {
+      const heading = previewHeading.current;
+      if (window.matchMedia("(width < 80rem)").matches) heading?.scrollIntoView({ block: "start" });
+      heading?.focus({ preventScroll: true });
+    } else if (previewOpener.current) {
+      const opener = previewOpener.current;
+      previewOpener.current = null;
+      (opener.isConnected ? opener : queueHeading.current)?.focus();
+    }
+  }, [selectedKey]);
+
+  function openDecision(item: ModerationItem, value: ModerationDecision, opener: HTMLElement) {
+    setNote("");
+    setDecision({ item, value, opener });
+  }
+
   const saveDecision = useMutation({
     mutationFn: ({
       item,
@@ -111,6 +161,7 @@ export function ModerationClient() {
       await queryClient.invalidateQueries({ queryKey: ["moderation"] });
       setDecision(undefined);
       setNote("");
+      if (status !== "all") setPreview(null);
     },
     onError: (error) =>
       toast.error(
@@ -119,168 +170,142 @@ export function ModerationClient() {
   });
 
   return (
-    <div className="grid gap-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div
-          className="scrollbar-subtle flex gap-2 overflow-x-auto pb-1"
-          role="tablist"
-        >
-          {filters.map((filter) => (
-            <button
-              key={filter.value}
-              type="button"
-              role="tab"
-              aria-selected={status === filter.value}
-              onClick={() => setStatus(filter.value)}
-              className={`min-h-10 shrink-0 rounded-full border px-4 text-xs font-bold transition ${
-                status === filter.value
-                  ? "border-ink bg-ink text-paper"
-                  : "border-line bg-panel text-muted hover:text-ink"
-              }`}
-            >
-              {filter.label}
-              {filter.value !== "all" ? ` · ${counts[filter.value] ?? 0}` : ""}
-            </button>
-          ))}
-        </div>
-        <div className="rounded-2xl border border-line bg-panel px-4 py-2">
-          <span className="block text-[.62rem] font-black tracking-wide text-muted uppercase">
-            Awaiting review
-          </span>
-          <strong className="mt-0.5 block text-xl font-black text-coral">
-            {counts.review ?? 0}
-          </strong>
-        </div>
+    <div className="grid min-w-0 gap-4">
+      <DashboardPageHeading icon={ClipboardCheck}>
+        Moderation
+      </DashboardPageHeading>
+      <div className={`grid min-w-0 items-start gap-4 ${selected ? "xl:grid-cols-[minmax(18rem,0.8fr)_minmax(0,1.55fr)]" : ""}`}>
+        <section aria-label="Publishing queue" className={selected ? "hidden min-w-0 xl:block" : "min-w-0"}>
+          <h2 ref={queueHeading} tabIndex={-1} className="sr-only">Publishing queue</h2>
+          <div
+            className="workspace-folio mb-3 flex min-w-0 flex-wrap items-center gap-1 px-2 py-2"
+            role="group"
+            aria-label="Filter by status"
+          >
+            {filters.map((filter) => (
+              <button
+                key={filter.value}
+                type="button"
+                aria-pressed={status === filter.value}
+                onClick={() => {
+                  setStatus(filter.value);
+                  if (selected && filter.value !== "all" && selected.status !== filter.value) setPreview(null);
+                }}
+                className={`inline-flex min-h-9 items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold ${status === filter.value ? "bg-coral/12 text-coral" : "text-muted hover:bg-panel hover:text-ink"}`}
+              >
+                {filter.label}
+                {filter.value !== "all" && queue.isSuccess && (
+                  <span className="rounded bg-panel px-1 py-0.5 tabular-nums">{counts[filter.value] ?? 0}</span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          {queue.isLoading ? (
+            <DashboardLoading label="Loading publishing queue…" />
+          ) : queue.error ? (
+            <Card>
+              <CardContent className="py-10 text-center">
+                <FileWarning aria-hidden="true" className="mx-auto size-7 text-coral" />
+                <p className="mt-3 font-semibold">The moderation queue could not be loaded.</p>
+                <Button variant="outline" size="sm" className="mt-3" onClick={() => void queue.refetch()}>Try again</Button>
+              </CardContent>
+            </Card>
+          ) : visible.length === 0 ? (
+            <Card>
+              <CardContent className="py-10 text-center">
+                <CheckCircle2 aria-hidden="true" className="mx-auto size-7 text-emerald-600 dark:text-emerald-300" />
+                <p className="mt-3 font-semibold">{status === "review" ? "No items need review" : "No content in this view"}</p>
+              </CardContent>
+            </Card>
+          ) : (
+            <ul className="workspace-folio divide-y divide-line overflow-hidden">
+              {visible.map((item) => (
+                <li key={`${item.kind}-${item.id}`}>
+                  <article
+                    className={`flex min-w-0 flex-wrap items-start justify-between gap-2 px-4 py-3 ${selected?.id === item.id && selected.kind === item.kind ? "bg-coral/10" : ""}`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <h2 className="text-sm font-semibold [overflow-wrap:anywhere]">{item.title}</h2>
+                      {item.summary && <p className="mt-1 line-clamp-1 text-xs text-muted [overflow-wrap:anywhere]">{item.summary}</p>}
+                      <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted">
+                        <span>{humanize(item.kind)}</span>
+                        <span>{humanize(item.status)}</span>
+                        <span className="inline-flex items-center gap-1">
+                          <Clock3 aria-hidden="true" className="size-3" />
+                          {formatDistanceToNow(new Date(item.updated_at), { addSuffix: true })}
+                        </span>
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      aria-pressed={selected?.id === item.id && selected.kind === item.kind}
+                      onClick={(event) => {
+                        previewOpener.current = event.currentTarget;
+                        setPreview(item);
+                      }}
+                    >
+                      <Eye aria-hidden="true" className="size-3.5" /> Preview
+                    </Button>
+                  </article>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {selected && (
+          <section aria-label="Publishing preview" className="workspace-folio min-w-0 overflow-hidden xl:sticky xl:top-20">
+            <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 border-b border-line p-4">
+              <div className="min-w-0">
+                <Button type="button" variant="ghost" size="sm" className="-ml-2 xl:hidden" onClick={() => setPreview(null)}>
+                  <ArrowLeft aria-hidden="true" className="size-4" /> Back to queue
+                </Button>
+                <h2 ref={previewHeading} tabIndex={-1} className="scroll-mt-20 text-sm font-semibold">
+                  Publishing preview
+                </h2>
+                <p className="mt-1 text-xs text-muted">{humanize(selected.kind)} · {humanize(selected.status)}</p>
+              </div>
+              <Button type="button" variant="ghost" size="sm" className="hidden xl:inline-flex" onClick={() => setPreview(null)}>
+                <X aria-hidden="true" className="size-4" /> Close preview
+              </Button>
+              <div className="flex w-full flex-wrap gap-2">
+                {selectedEditHref && (
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={selectedEditHref}>Edit <ArrowUpRight aria-hidden="true" className="size-3.5" /></Link>
+                  </Button>
+                )}
+                {selected.status === "review" ? (
+                  <>
+                    <Button size="sm" variant="outline" onClick={(event) => openDecision(selected, "changes_requested", event.currentTarget)}>
+                      <RotateCcw aria-hidden="true" className="size-3.5" /> Return
+                    </Button>
+                    <Button size="sm" onClick={(event) => openDecision(selected, "approve", event.currentTarget)}>
+                      <CheckCircle2 aria-hidden="true" className="size-3.5" /> Publish
+                    </Button>
+                  </>
+                ) : selected.status === "published" ? (
+                  <Button size="sm" variant="outline" onClick={(event) => openDecision(selected, "withdraw", event.currentTarget)}>
+                    Withdraw
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+            <div className="public-site min-w-0 xl:max-h-[calc(100dvh-13rem)] xl:overflow-auto xl:overscroll-contain">
+              <PublishingPreview target={{ kind: selected.kind, id: selected.id }} />
+            </div>
+          </section>
+        )}
       </div>
 
-      {queue.isLoading ? (
-        <div className="grid gap-3">
-          {Array.from({ length: 5 }).map((_, index) => (
-            <div
-              key={index}
-              className="h-36 animate-pulse rounded-2xl bg-ink/5"
-            />
-          ))}
-        </div>
-      ) : queue.error ? (
-        <Card>
-          <CardContent className="py-16 text-center">
-            <FileWarning className="mx-auto size-8 text-coral" />
-            <p className="mt-4 font-black">
-              The moderation queue could not be loaded.
-            </p>
-            <button
-              className="mt-3 text-sm font-bold text-coral"
-              onClick={() => queue.refetch()}
-            >
-              Try again
-            </button>
-          </CardContent>
-        </Card>
-      ) : visible.length === 0 ? (
-        <Card>
-          <CardContent className="py-16 text-center">
-            <CheckCircle2 className="mx-auto size-8 text-emerald-600 dark:text-emerald-300" />
-            <p className="mt-4 font-black">Nothing in {humanize(status)}.</p>
-            <p className="mt-2 text-xs text-muted">
-              New submissions will appear here automatically.
-            </p>
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="grid gap-3">
-          {visible.map((item) => {
-            const preview = previewUrl(item);
-            return (
-              <Card key={`${item.kind}-${item.id}`}>
-                <CardContent className="grid gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-coral/10 px-2.5 py-1 text-[.62rem] font-black text-coral uppercase">
-                        {humanize(item.kind)}
-                      </span>
-                      <span className="rounded-full bg-ink/5 px-2.5 py-1 text-[.62rem] font-bold text-muted">
-                        {humanize(item.status)}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-[.62rem] text-muted">
-                        <Clock3 className="size-3" />
-                        {formatDistanceToNow(new Date(item.updated_at), {
-                          addSuffix: true,
-                        })}
-                      </span>
-                    </div>
-                    <h3 className="mt-3 text-lg font-black">{item.title}</h3>
-                    <p className="mt-2 line-clamp-2 max-w-4xl text-xs leading-6 text-muted">
-                      {item.summary || "No summary has been provided."}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap gap-2 lg:justify-end">
-                    <Button asChild size="sm" variant="outline">
-                      <Link href={preview}>
-                        <Eye className="size-4" /> Preview
-                      </Link>
-                    </Button>
-                    <Button asChild size="sm" variant="ghost">
-                      <Link href={item.workspace_url}>
-                        Edit <ArrowUpRight className="size-4" />
-                      </Link>
-                    </Button>
-                    {item.status === "review" ? (
-                      <>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setNote("");
-                            setDecision({ item, value: "changes_requested" });
-                          }}
-                        >
-                          <RotateCcw className="size-4" /> Return
-                        </Button>
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            setNote("");
-                            setDecision({ item, value: "approve" });
-                          }}
-                        >
-                          <CheckCircle2 className="size-4" /> Publish
-                        </Button>
-                      </>
-                    ) : null}
-                    {item.status === "published" ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="border-red-500/30 text-red-700 dark:text-red-300"
-                        onClick={() => {
-                          setNote("");
-                          setDecision({ item, value: "withdraw" });
-                        }}
-                      >
-                        Withdraw
-                      </Button>
-                    ) : null}
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-      )}
-
       {decision ? (
-        <div
-          className="fixed inset-0 z-[90] grid place-items-center bg-ink/20 p-4"
-          onMouseDown={() => setDecision(undefined)}
+        <DashboardOverlay
+          label="Confirm moderation decision"
+          opener={decision.opener}
+          onClose={() => { if (!saveDecision.isPending) setDecision(undefined); }}
+          className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-line bg-paper p-6 shadow-2xl backdrop:bg-black/45 sm:p-8"
         >
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-label="Confirm moderation decision"
-            className="w-full max-w-lg rounded-2xl border border-line bg-paper p-6 shadow-2xl sm:p-8"
-            onMouseDown={(event) => event.stopPropagation()}
-          >
             <div className="flex items-start justify-between gap-5">
               <div>
                 <p className="eyebrow text-coral">Moderation decision</p>
@@ -296,6 +321,7 @@ export function ModerationClient() {
                 size="icon"
                 variant="ghost"
                 aria-label="Close moderation dialog"
+                disabled={saveDecision.isPending}
                 onClick={() => setDecision(undefined)}
               >
                 <X className="size-5" />
@@ -306,7 +332,7 @@ export function ModerationClient() {
               Decision note{" "}
               {decision.value === "approve" ? "(optional)" : "(required)"}
               <textarea
-                autoFocus
+                data-initial-focus
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
                 placeholder={
@@ -339,8 +365,7 @@ export function ModerationClient() {
                 Confirm decision
               </Button>
             </div>
-          </section>
-        </div>
+        </DashboardOverlay>
       ) : null}
     </div>
   );

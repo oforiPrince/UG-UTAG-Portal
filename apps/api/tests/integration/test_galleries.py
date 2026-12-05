@@ -70,6 +70,9 @@ async def test_gallery_detail_requires_access_and_returns_ordered_images(
             "position": 0,
             "caption": "Opening session",
             "allow_download": False,
+            "alt_text": "Members at the annual forum",
+            "credit": None,
+            "publishing_visible": True,
         }
     ]
 

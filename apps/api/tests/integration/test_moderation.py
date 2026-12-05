@@ -326,3 +326,73 @@ async def test_only_moderated_external_documents_and_galleries_are_public(
             )
             == 3
         )
+
+
+async def test_editor_event_preview_uses_public_facing_details_without_expanding_event_access(
+    client: AsyncClient, session_factory
+) -> None:  # type: ignore[no-untyped-def]
+    headers = await login_headers(client)
+    created = await client.post(
+        "/api/v1/events",
+        headers=headers,
+        json={
+            "title": "Draft academic forum",
+            "start_date": "2030-02-10",
+            "description_html": "<p>Draft meeting details.</p>",
+            "publication_status": "review",
+            "speakers": [{"name": "Dr. Ama Mensah"}],
+            "schedule": [{"title": "Opening remarks", "start_time": "10:00"}],
+            "organizer": {"name": "UTAG Events"},
+            "is_online": True,
+            "online_link": "https://example.edu.gh/private-meeting",
+            "access_code": "example-test-only",
+        },
+    )
+    assert created.status_code == 201
+    item = created.json()
+    async with session_factory() as session:
+        role = await session.scalar(select(Role).where(Role.key == "editor"))
+        assert role is not None
+        editor = User(
+            id=new_id(),
+            email="event-review-editor@example.edu.gh",
+            password_hash=hash_password("StrongEditorPassword123"),
+            status="active",
+            email_verified=True,
+            other_name="Event Review",
+            surname="Editor",
+        )
+        session.add(editor)
+        await session.flush()
+        session.add(
+            UserRole(
+                id=new_id(),
+                user_id=editor.id,
+                role_id=role.id,
+                assigned_at=datetime.now(UTC),
+            )
+        )
+        await session.commit()
+
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={
+            "email": "event-review-editor@example.edu.gh",
+            "password": "StrongEditorPassword123",
+        },
+    )
+    assert login.status_code == 200
+    assert (await client.get(f"/api/v1/events/{item['id']}")).status_code == 404
+    assert (await client.get(f"/api/v1/public/events/{item['slug']}")).status_code == 404
+
+    preview = await client.get(f"/api/v1/moderation/event/{item['id']}/preview")
+    assert preview.status_code == 200
+    event = preview.json()["event"]
+    assert event["description_html"] == "<p>Draft meeting details.</p>"
+    assert event["speakers"] == [{"name": "Dr. Ama Mensah"}]
+    assert event["schedule"] == [{"title": "Opening remarks", "start_time": "10:00"}]
+    assert event["organizer"] == {"name": "UTAG Events"}
+    assert "online_link" not in event
+    assert "access_code" not in event
+    assert "private-meeting" not in preview.text
+    assert "example-test-only" not in preview.text

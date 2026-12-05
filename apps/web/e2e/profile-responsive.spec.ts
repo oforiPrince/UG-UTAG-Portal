@@ -89,13 +89,14 @@ async function installProfileMocks(page: Page) {
 }
 
 async function expectActionAboveNavigation(page: Page) {
-  const save = page.getByRole("button", { name: "Save account" });
+  const account = page.getByRole("form", { name: "Account details" });
+  const save = account.getByRole("button", { name: "Save account" });
   const actionDock = save.locator("..");
-  const department = page.getByLabel("DEPARTMENT");
+  const department = account.getByRole("combobox", { name: "Department" });
   const navigation = page.locator("[data-dashboard-bottom-nav]");
-  await save.scrollIntoViewIfNeeded();
   await expect(save).toBeVisible();
   await expect(navigation).toBeVisible();
+  await save.evaluate((element) => element.scrollIntoView({ block: "end", behavior: "instant" }));
   const [saveBox, actionDockBox, departmentBox, navigationBox] =
     await Promise.all([
       save.boundingBox(),
@@ -119,7 +120,9 @@ async function expectActionAboveNavigation(page: Page) {
     ),
   ).toBe(true);
 
-  await page.getByLabel("DEPARTMENT").focus();
+  await department.focus();
+  await page.keyboard.press("Tab");
+  await expect(account.getByRole("button", { name: "Discard changes" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(save).toBeFocused();
 }
@@ -131,8 +134,11 @@ test("profile actions stay above dashboard navigation on tablet and mobile", asy
   await page.setViewportSize({ width: 820, height: 900 });
   await page.goto("/dashboard/profile");
   await expect(
-    page.getByText("Name and contact details", { exact: true }),
+    page.getByRole("heading", { name: "Personal details", exact: true }),
   ).toBeVisible();
+  const account = page.getByRole("form", { name: "Account details" });
+  await expect(account.getByRole("button", { name: "Save account" })).toBeDisabled();
+  await account.getByLabel("Phone number").fill("+233 20 555 0107");
   await expectActionAboveNavigation(page);
   await page.screenshot({
     path: testInfo.outputPath("profile-actions-tablet.png"),

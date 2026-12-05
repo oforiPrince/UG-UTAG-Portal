@@ -22,6 +22,7 @@ import {
   type PollPage,
 } from "@/lib/polls";
 
+const URGENT_WINDOW_MS = 24 * 60 * 60 * 1_000;
 const SNOOZE_MS = 4 * 60 * 60 * 1_000;
 const storagePrefix = (userId: string) => `utag:poll-prompt:${userId}:`;
 const subscribeToHydration = () => () => undefined;
@@ -43,7 +44,7 @@ export function ActivePollPrompt({
   pathname: string;
   userId: string;
 }) {
-  const isPollWorkspace = pathname.startsWith("/dashboard/polls");
+  const showOnOverview = enabled && pathname === "/dashboard";
   const dialogRef = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(0);
   const [snoozedPollIds, setSnoozedPollIds] = useState<Set<string>>(
@@ -58,23 +59,24 @@ export function ActivePollPrompt({
     queryKey: ["polls", "active-prompt", userId],
     queryFn: () =>
       api<PollPage<Poll>>(
-        "/api/v1/polls?state=open&eligible_only=true&page_size=20",
+        "/api/v1/polls?state=open&eligible_only=true&awaiting_only=true&page_size=20",
       ),
-    enabled: enabled && !isPollWorkspace,
+    enabled: showOnOverview,
     refetchInterval: 60_000,
   });
 
   useEffect(() => {
+    if (!showOnOverview) return;
     const initial = window.setTimeout(() => setNow(Date.now()), 0);
     const interval = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => {
       window.clearTimeout(initial);
       window.clearInterval(interval);
     };
-  }, []);
+  }, [showOnOverview]);
 
   const pendingPolls = useMemo(() => {
-    if (!hydrated || !now || isPollWorkspace) return [];
+    if (!hydrated || !now || !showOnOverview) return [];
     return (polls.data?.items ?? [])
       .filter(
         (poll) =>
@@ -83,6 +85,7 @@ export function ActivePollPrompt({
           !poll.has_voted &&
           Boolean(poll.closes_at) &&
           Date.parse(poll.closes_at ?? "") > now &&
+          Date.parse(poll.closes_at ?? "") <= now + URGENT_WINDOW_MS &&
           !snoozedPollIds.has(poll.id) &&
           snoozedUntil(userId, poll.id) <= now,
       )
@@ -90,7 +93,7 @@ export function ActivePollPrompt({
         (left, right) =>
           Date.parse(left.closes_at ?? "") - Date.parse(right.closes_at ?? ""),
       );
-  }, [hydrated, isPollWorkspace, now, polls.data?.items, snoozedPollIds, userId]);
+  }, [hydrated, now, polls.data?.items, showOnOverview, snoozedPollIds, userId]);
   const poll = pendingPolls[0];
 
   const snooze = useCallback(
@@ -149,7 +152,7 @@ export function ActivePollPrompt({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[120] flex items-end justify-center bg-ink/30 px-0 backdrop-blur-[2px] sm:items-center sm:p-5"
+      className="dashboard-poll-overlay fixed inset-0 z-[120] flex items-end justify-center bg-ink/30 px-0 backdrop-blur-[2px] sm:items-center sm:p-5"
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) snooze(poll.id);
@@ -161,7 +164,7 @@ export function ActivePollPrompt({
         aria-modal="true"
         aria-labelledby="active-poll-prompt-title"
         aria-describedby="active-poll-prompt-question"
-        className="w-full max-w-lg overflow-hidden rounded-t-[2rem] bg-paper shadow-[0_36px_110px_rgba(4,16,31,.4)] sm:rounded-[2rem]"
+        className="w-full max-w-lg overflow-hidden rounded-t-2xl bg-paper shadow-[0_36px_110px_rgba(4,16,31,.4)] sm:rounded-2xl"
       >
         <div className="relative overflow-hidden bg-[#091529] px-6 pt-7 pb-6 text-white sm:px-8 sm:pt-8">
           <div
@@ -186,7 +189,7 @@ export function ActivePollPrompt({
             <button
               type="button"
               onClick={() => snooze(poll.id)}
-              className="-mr-2 grid size-10 shrink-0 place-items-center rounded-full text-white/55 transition hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
+              className="-mr-2 grid size-10 shrink-0 place-items-center rounded-lg text-white/55 transition hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
               aria-label="Remind me about this poll later"
             >
               <X className="size-4" />

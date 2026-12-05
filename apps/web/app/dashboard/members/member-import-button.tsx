@@ -12,9 +12,13 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import {
+  DashboardRowNumber,
+  DashboardRowNumberHeader,
+} from "@/components/dashboard/dashboard-row-number";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { formatPersonName, formatRankForName } from "@/lib/utils";
+import { displayChoice } from "@/lib/workspace-display";
 
 type ImportIssue = { row: number; field: string | null; message: string };
 type ImportPreview = {
@@ -57,6 +61,16 @@ function ImportDialog({ close }: { close: () => void }) {
   const picker = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File>();
   const [result, setResult] = useState<ImportResult>();
+  const [previewSearch, setPreviewSearch] = useState("");
+  const [previewRole, setPreviewRole] = useState("");
+  const rows = result?.preview ?? [];
+  const roles = [...new Set(rows.flatMap((member) => member.roles))].sort();
+  const needle = previewSearch.trim().toLowerCase();
+  const visibleRows = rows.filter((member) =>
+    [member.full_name, member.email, member.staff_id, String(member.row)].some(
+      (value) => value?.toLowerCase().includes(needle),
+    ) && (!previewRole || member.roles.includes(previewRole)),
+  );
 
   const preview = useMutation({
     mutationFn: () => {
@@ -87,7 +101,6 @@ function ImportDialog({ close }: { close: () => void }) {
       );
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["members"] }),
-        queryClient.invalidateQueries({ queryKey: ["jobs"] }),
         queryClient.invalidateQueries({ queryKey: ["chat"] }),
       ]);
       close();
@@ -154,6 +167,8 @@ function ImportDialog({ close }: { close: () => void }) {
           onChange={(event) => {
             setFile(event.target.files?.[0]);
             setResult(undefined);
+            setPreviewSearch("");
+            setPreviewRole("");
           }}
         />
         <button
@@ -243,40 +258,62 @@ function ImportDialog({ close }: { close: () => void }) {
 
             {result.preview.length ? (
               <div className="overflow-hidden rounded-2xl border border-line">
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[64rem] text-left text-xs">
-                    <thead className="bg-ink/[.035] text-[.62rem] font-black uppercase">
+                <div className="grid gap-3 border-b border-line p-3 sm:grid-cols-2">
+                  <label className="grid gap-1.5 text-xs font-semibold">
+                    Search preview rows
+                    <input type="search" value={previewSearch} onChange={(event) => setPreviewSearch(event.target.value)}
+                      placeholder="Name, email, staff ID, or row"
+                      className="min-h-11 min-w-0 rounded-lg border border-line bg-panel px-3 text-sm font-normal" />
+                  </label>
+                  <label className="grid gap-1.5 text-xs font-semibold">
+                    Preview role
+                    <select value={previewRole} onChange={(event) => setPreviewRole(event.target.value)}
+                      className="min-h-11 min-w-0 rounded-lg border border-line bg-panel px-3 text-sm font-normal">
+                      <option value="">All roles</option>
+                      {roles.map((role) => <option key={role} value={role}>{displayChoice(role, "role")}</option>)}
+                    </select>
+                  </label>
+                  <p role="status" className="text-xs text-muted sm:col-span-2">
+                    {visibleRows.length} of {rows.length} preview rows
+                  </p>
+                </div>
+                <div role="region" tabIndex={0} aria-label="Member import preview scroll area"
+                  className="dashboard-grid-scroll dashboard-import-grid scrollbar-subtle">
+                  <table aria-label="Member import preview" className="dashboard-data-grid w-full min-w-[58rem] text-left text-xs">
+                    <thead>
                       <tr>
-                        <th className="px-4 py-3">Row</th>
-                        <th className="px-4 py-3">Member</th>
-                        <th className="px-4 py-3">Staff ID</th>
-                        <th className="px-4 py-3">Email</th>
-                        <th className="px-4 py-3">Rank</th>
-                        <th className="px-4 py-3">Roles</th>
-                        <th className="px-4 py-3">Chat groups</th>
+                        <DashboardRowNumberHeader className="dashboard-grid-index" />
+                        <th scope="col" className="dashboard-grid-csv-row px-2 py-3 text-right">CSV row</th>
+                        <th scope="col" className="dashboard-grid-record px-3 py-3">Member</th>
+                        <th scope="col" className="px-4 py-3">Staff ID</th>
+                        <th scope="col" className="px-4 py-3">Email</th>
+                        <th scope="col" className="px-4 py-3">Rank</th>
+                        <th scope="col" className="px-4 py-3">Roles</th>
+                        <th scope="col" className="px-4 py-3">Chat groups</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-line">
-                      {result.preview.map((member) => (
+                    <tbody>
+                      {visibleRows.length === 0 && (
+                        <tr><td colSpan={8} className="px-4 py-5 text-muted">No preview rows match the current filters.</td></tr>
+                      )}
+                      {visibleRows.map((member, index) => (
                         <tr key={`${member.row}-${member.email}`}>
-                          <td className="px-4 py-3 text-muted">{member.row}</td>
-                          <td className="px-4 py-3 font-bold">
-                            {formatPersonName(member.full_name)}
-                          </td>
+                          <DashboardRowNumber number={index + 1} className="dashboard-grid-index" />
+                          <td className="dashboard-grid-csv-row px-2 py-3 text-right text-muted tabular-nums">{member.row}</td>
+                          <th scope="row" className="dashboard-grid-record px-3 py-3 text-left font-semibold">
+                            {displayChoice(member.full_name, "full_name")}
+                          </th>
                           <td className="px-4 py-3 font-mono">
                             {member.staff_id}
                           </td>
                           <td className="px-4 py-3">{member.email}</td>
                           <td className="px-4 py-3 text-muted">
                             {member.academic_rank
-                              ? formatRankForName(
-                                  member.full_name,
-                                  member.academic_rank,
-                                )
+                              ? displayChoice(member.academic_rank, "academic_rank")
                               : "—"}
                           </td>
                           <td className="px-4 py-3">
-                            {member.roles.join(", ")}
+                            {member.roles.map((role) => displayChoice(role, "role")).join(", ")}
                           </td>
                           <td className="px-4 py-3 text-muted">
                             {member.chat_groups.join(" · ")}
@@ -340,7 +377,7 @@ export function MemberImportButton() {
   if (!user.data?.permissions.includes("members.create")) return null;
   return (
     <>
-      <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
+      <Button size="sm" variant="outline" className="min-h-11 rounded-xl px-3 text-sm" onClick={() => setOpen(true)}>
         <FileSpreadsheet className="size-4" /> Import
       </Button>
       {open ? <ImportDialog close={() => setOpen(false)} /> : null}

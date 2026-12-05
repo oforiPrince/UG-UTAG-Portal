@@ -1,5 +1,4 @@
-from collections import defaultdict
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -8,7 +7,6 @@ from sqlalchemy import func, select
 
 from utag_api.dependencies import DbSession, Principal, require_permissions
 from utag_api.models import (
-    Article,
     AuditEvent,
     Document,
     Event,
@@ -23,9 +21,7 @@ from utag_api.schemas.domain import (
     DashboardOverview,
     EventView,
     NotificationView,
-    PulsePoint,
 )
-from utag_api.services.features import feature_enabled
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -47,9 +43,6 @@ async def overview(
     permissions = principal.permissions
     can_manage_events = "events.manage" in permissions
     can_view_activity = "audit.view" in permissions
-    can_view_pulse = (
-        can_view_activity or "analytics.view" in permissions
-    ) and await feature_enabled(db, "association-pulse")
     sections = ["events", "notifications"]
     metrics: list[DashboardMetric] = []
 
@@ -178,37 +171,12 @@ async def overview(
         ]
         sections.append("activity")
 
-    pulse_points: list[PulsePoint] = []
-    if can_view_pulse:
-        since = now - timedelta(days=13)
-        pulse_rows = (
-            await db.scalars(
-                select(AuditEvent)
-                .where(AuditEvent.created_at >= since)
-                .order_by(AuditEvent.created_at)
-            )
-        ).all()
-        pulse: dict[date, dict[str, int]] = defaultdict(
-            lambda: {"engagement": 0, "events": 0, "publications": 0}
-        )
-        for offset in range(14):
-            pulse[(since + timedelta(days=offset)).date()]
-        for event in pulse_rows:
-            bucket = pulse[event.created_at.date()]
-            bucket["engagement"] += 1
-            if event.resource_type in {"event", "event_registration"}:
-                bucket["events"] += 1
-            if event.resource_type in {"article", "announcement", "document"}:
-                bucket["publications"] += 1
-        pulse_points = [PulsePoint(at=day, **values) for day, values in sorted(pulse.items())]
-        sections.append("pulse")
-
     appointment = await current_executive_appointment(db, principal.user.id)
 
     return DashboardOverview(
         generated_at=now,
         metrics=metrics,
-        pulse=pulse_points,
+        pulse=[],
         upcoming_events=[
             event_view(item, counts.get(item.id, 0), item.id in registered_ids) for item in upcoming
         ],
@@ -219,44 +187,3 @@ async def overview(
             summarize_executive_profile(appointment) if appointment is not None else None
         ),
     )
-
-
-@router.get("/analytics")
-async def analytics(
-    db: DbSession,
-    principal: Annotated[Principal, Depends(require_permissions("analytics.view"))],
-) -> dict[str, Any]:
-    now = datetime.now(UTC)
-    thirty_days_ago = now - timedelta(days=30)
-    return {
-        "generated_at": now,
-        "members": {
-            "total": int((await db.scalar(select(func.count(User.id)))) or 0),
-            "active": int(
-                (await db.scalar(select(func.count(User.id)).where(User.status == "active"))) or 0
-            ),
-            "new_30_days": int(
-                (
-                    await db.scalar(
-                        select(func.count(User.id)).where(User.created_at >= thirty_days_ago)
-                    )
-                )
-                or 0
-            ),
-        },
-        "content": {
-            "published_articles": int(
-                (
-                    await db.scalar(
-                        select(func.count(Article.id)).where(Article.status == "published")
-                    )
-                )
-                or 0
-            ),
-            "documents": int((await db.scalar(select(func.count(Document.id)))) or 0),
-        },
-        "events": {
-            "total": int((await db.scalar(select(func.count(Event.id)))) or 0),
-            "registrations": int((await db.scalar(select(func.count(EventRegistration.id)))) or 0),
-        },
-    }

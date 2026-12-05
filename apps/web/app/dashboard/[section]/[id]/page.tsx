@@ -1,6 +1,8 @@
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
+import { DashboardLoading } from "@/components/dashboard/dashboard-status";
+
 import { WorkspaceRecordPage } from "@/components/dashboard/workspace-record-page";
 import { routedWorkspace } from "@/lib/workspace-presentation";
 
@@ -13,11 +15,7 @@ export default async function WorkspaceRecordDetailPage({
   const routed = routedWorkspace(section);
   if (!routed) notFound();
   return (
-    <Suspense
-      fallback={
-        <div className="h-[34rem] animate-pulse rounded-3xl bg-ink/5" />
-      }
-    >
+    <Suspense fallback={<DashboardLoading label="Loading record details…" />}>
       <WorkspaceRecordPage
         configKey={routed.configKey}
         mode="details"
