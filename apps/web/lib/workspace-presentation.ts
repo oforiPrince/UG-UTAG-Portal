@@ -965,7 +965,7 @@ export const workspacePresentations: Record<string, WorkspacePresentation> = {
       {
         id: "feature",
         title: "Portal capability",
-        fieldKeys: ["description", "enabled", "rules"],
+        fieldKeys: ["description", "enabled"],
       },
     ],
   },

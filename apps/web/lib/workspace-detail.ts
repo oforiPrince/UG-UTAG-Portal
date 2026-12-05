@@ -575,7 +575,6 @@ export const workspaceDetails: Record<string, WorkspaceDetailConfig> = {
     fields: [
       { key: "description", label: "Description" },
       { key: "enabled", label: "Enabled", format: "boolean" },
-      { key: "rules", label: "Rollout rules", format: "json" },
     ],
   },
 };
