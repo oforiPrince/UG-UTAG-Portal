@@ -92,7 +92,10 @@ function GalleryLightbox({
       aria-describedby={statusId}
       aria-labelledby={titleId}
       className="m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-transparent p-0 text-white backdrop:bg-[#06111f]/96 backdrop:backdrop-blur-sm"
-      onClose={onDismiss}
+      onClose={(event) => {
+        // A close event from effect cleanup can arrive after the dialog reopens.
+        if (!event.currentTarget.open) onDismiss();
+      }}
       onKeyDown={(event) => {
         if (event.key === "ArrowLeft") {
           event.preventDefault();
@@ -298,10 +301,10 @@ export function PublicGalleryViewer({
   images,
 }: PublicGalleryViewerProps) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const openerRef = useRef<HTMLElement | null>(null);
+  const openerRef = useRef<HTMLButtonElement | null>(null);
 
-  function openViewer(index: number) {
-    openerRef.current = document.activeElement as HTMLElement | null;
+  function openViewer(index: number, opener: HTMLButtonElement) {
+    openerRef.current = opener;
     setActiveIndex(index);
   }
 
@@ -321,7 +324,7 @@ export function PublicGalleryViewer({
             <button
               aria-label={`Open image ${index + 1} of ${images.length}`}
               className="group relative block w-full cursor-zoom-in overflow-hidden bg-[#edf2f7] text-left focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky"
-              onClick={() => openViewer(index)}
+              onClick={(event) => openViewer(index, event.currentTarget)}
               type="button"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}

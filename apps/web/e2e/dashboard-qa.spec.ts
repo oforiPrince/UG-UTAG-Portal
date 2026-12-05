@@ -2210,12 +2210,12 @@ test("moderation previews the five publishing formats in a responsive queue", as
       await expect(
         preview.getByRole("img", { name: "Attendees seated at orientation" }),
       ).toHaveAttribute("src", "/api/v1/media/approved-photo/content");
-      await preview.getByRole("button", { name: "Open image 1 of 1" }).click();
-      await expect(
-        page.getByRole("button", { name: "Close image viewer" }),
-      ).toBeFocused();
+      const imageOpener = preview.getByRole("button", { name: "Open image 1 of 1" });
+      await imageOpener.click();
+      await expect(page.getByRole("button", { name: "Close image viewer" })).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(preview).toBeVisible();
+      await expect(imageOpener).toBeFocused();
     } else if (index === 4) {
       await expect(preview.getByText("Protected member preview")).toBeVisible();
     }
