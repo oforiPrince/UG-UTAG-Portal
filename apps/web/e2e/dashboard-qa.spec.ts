@@ -2456,7 +2456,7 @@ test("moderation previews the five publishing formats in a responsive queue", as
         return { body: galleryWithPhotos };
     }
   });
-  await page.route("**/api/v1/media/*/content", (route) =>
+  await page.route(/\/api\/v1\/media\/[^/]+\/content(?:\?v=w(?:480|960|1600))?$/, (route) =>
     route.fulfill({
       contentType: "image/svg+xml",
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="navy"/></svg>',
@@ -2514,7 +2514,7 @@ test("moderation previews the five publishing formats in a responsive queue", as
       await expect(preview.getByText("Hidden image")).toHaveCount(0);
       await expect(
         preview.getByRole("img", { name: "Attendees seated at orientation" }),
-      ).toHaveAttribute("src", "/api/v1/media/approved-photo/content");
+      ).toHaveAttribute("src", "/api/v1/media/approved-photo/content?v=w960");
       const imageOpener = preview.getByRole("button", { name: "Open image 1 of 1" });
       await imageOpener.click();
       await expect(page.getByRole("button", { name: "Close image viewer" })).toBeFocused();
