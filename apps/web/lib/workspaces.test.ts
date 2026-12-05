@@ -52,6 +52,27 @@ describe("workspace content editors", () => {
     expect(preview?.href).toBeUndefined();
   });
 
+  it("opens the latest file through the member-authorized document endpoint", () => {
+    const action = workspaces.documents.actions?.find(
+      ({ label }) => label === "Open latest file",
+    );
+    const contentUrl = "/api/v1/documents/document-1/files/file-1/content";
+    const row = {
+      id: "document-1",
+      latest_media_asset_id: "private-asset",
+      files: [{ content_url: contentUrl }],
+    };
+
+    expect(action?.permission).toBe("documents.view");
+    expect(action?.when?.(row, ["documents.view"])).toBe(true);
+    expect(typeof action?.endpoint === "function" && action.endpoint(row)).toBe(contentUrl);
+    expect(action?.when?.({ ...row, files: [] }, ["documents.view"])).toBe(false);
+    expect(action?.when?.({
+      ...row,
+      files: [{ content_url: "/api/v1/documents/another-document/files/file-1/content" }],
+    }, ["documents.view"])).toBe(false);
+  });
+
   it("attaches curated detail schemas for every workspace", () => {
     for (const [key, config] of Object.entries(workspaces)) {
       expect(config.detail, `${key} missing detail`).toBeTruthy();

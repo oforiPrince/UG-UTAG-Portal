@@ -2249,6 +2249,42 @@ test("includes placement dimensions and visibility in the advertising record vie
   await expect(details.getByText("Active", { exact: true })).toBeVisible();
 });
 
+test("lets members open the latest protected document file from the list and detail page", async ({ page }) => {
+  const contentUrl = "/api/v1/documents/document-1/files/file-1/content";
+  const document = {
+    ...documentFixture,
+    latest_media_asset_id: "private-document-asset",
+    files: [{ filename: "Circular.pdf", content_url: contentUrl }],
+  };
+  await signInFixture(page);
+  await mockApi(page, (url) => {
+    if (url.pathname === "/api/v1/documents") return { body: list([document]) };
+    if (url.pathname === "/api/v1/documents/document-1") return { body: document };
+    return undefined;
+  }, member);
+  await page.context().route(`**${contentUrl}`, (route) =>
+    route.fulfill({ body: "Member document attachment", contentType: "text/plain" }),
+  );
+  await page.context().route("**/api/v1/media/private-document-asset/content", (route) =>
+    route.fulfill({ status: 404 }),
+  );
+
+  for (const [path, menu] of [
+    ["/dashboard/documents", "More actions"],
+    ["/dashboard/documents/document-1", "Actions"],
+  ]) {
+    await page.goto(path);
+    await page.getByRole("button", { name: menu, exact: true }).click();
+    const [fileTab] = await Promise.all([
+      page.waitForEvent("popup"),
+      page.getByRole("menuitem", { name: "Open latest file", exact: true }).click(),
+    ]);
+    await expect(fileTab).toHaveURL(`${base}${contentUrl}`);
+    await expect(fileTab.getByText("Member document attachment")).toBeVisible();
+    await fileTab.close();
+  }
+});
+
 function attachmentPdf() {
   const drawing = "0 0 0 rg\n20 20 160 160 re f\n";
   const objects = [
