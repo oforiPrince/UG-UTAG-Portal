@@ -43,7 +43,7 @@ vi.mock("@/components/documents/document-preview", () => ({
   ),
 }));
 
-function renderDialog(kind: "news" | "document", id: string) {
+function renderDialog(kind: "news" | "document" | "gallery", id: string) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -113,5 +113,34 @@ describe("publishing preview", () => {
     expect(screen.getByText("circular.pdf")).toBeTruthy();
     expect(screen.getByText("appendix.txt")).toBeTruthy();
     expect(api).toHaveBeenCalledWith("/api/v1/documents/document-1");
+  });
+
+  it("uses signed-in image variants for a draft gallery and keeps original downloads", async () => {
+    const original = "/api/v1/media/draft-photo/content";
+    vi.mocked(api).mockResolvedValue({
+      id: "gallery-1",
+      title: "Draft gallery",
+      status: "draft",
+      items: [
+        {
+          id: "item-1",
+          media_asset_id: "draft-photo",
+          media_name: "group.jpg",
+          alt_text: "Group photo",
+          publishing_visible: true,
+          allow_download: true,
+        },
+      ],
+    });
+    renderDialog("gallery", "gallery-1");
+
+    const photo = await screen.findByRole("img", { name: "Group photo" });
+    expect(photo.getAttribute("src")).toBe(`${original}?v=w960`);
+    expect(photo.getAttribute("srcset")).toBe(
+      `${original}?v=w480 480w, ${original}?v=w960 960w, ${original}?v=w1600 1600w`,
+    );
+    const download = screen.getByRole("link", { name: "Download" });
+    expect(download.getAttribute("href")).toBe(original);
+    expect(download.getAttribute("download")).toBe("group.jpg");
   });
 });

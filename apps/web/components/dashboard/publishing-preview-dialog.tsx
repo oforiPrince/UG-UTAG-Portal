@@ -112,7 +112,7 @@ function PreviewContent({
               .map((image) => ({
                 id: image.id,
                 url: mediaContentUrl(image.media_asset_id),
-                use_original_url: true,
+                authenticated_media: true,
                 caption: image.caption,
                 alt_text: image.alt_text ?? null,
                 credit: image.credit ?? null,

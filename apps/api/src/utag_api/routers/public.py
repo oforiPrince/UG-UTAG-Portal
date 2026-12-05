@@ -500,22 +500,24 @@ async def download_gallery_media(slug: str, asset_id: UUID, db: DbSession) -> St
             "Downloading this image is not allowed",
         )
     _item, asset = row
+    storage_key = asset.storage_key
+    content_type = asset.content_type
+    filename = safe_filename(asset.original_filename)
+    await db.close()
     try:
         stored = await run_in_threadpool(
             lambda: s3_client().get_object(
                 Bucket=get_settings().media_bucket,
-                Key=asset.storage_key,
+                Key=storage_key,
             )
         )
     except Exception as exc:
         raise ApiError(404, "media_not_found", "Media asset not found") from exc
     return StreamingResponse(
         stored["Body"].iter_chunks(chunk_size=1024 * 1024),
-        media_type=asset.content_type,
+        media_type=content_type,
         headers={
-            "Content-Disposition": (
-                f'attachment; filename="{safe_filename(asset.original_filename)}"'
-            ),
+            "Content-Disposition": f'attachment; filename="{filename}"',
             "Cache-Control": "private, no-store",
         },
     )
@@ -666,6 +668,8 @@ async def public_media(
             filename = f"{Path(asset.original_filename).stem}-{v}.webp"
             cache_control = "public, max-age=604800, immutable"
 
+    # The response only reads object storage after this point.
+    await db.close()
     try:
         stored = await run_in_threadpool(
             lambda: s3_client().get_object(

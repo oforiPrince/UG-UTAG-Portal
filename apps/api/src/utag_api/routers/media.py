@@ -519,7 +519,7 @@ async def stream_media(
     asset_id: UUID,
     db: DbSession,
     principal: CurrentPrincipal,
-    v: Literal["w480"] | None = None,
+    v: Literal["w480", "w960", "w1600"] | None = None,
 ) -> StreamingResponse:
     asset = await db.get(MediaAsset, asset_id)
     if asset is None or asset.status != "ready":
@@ -541,6 +541,8 @@ async def stream_media(
             storage_key = thumbnail.storage_key
             content_type = thumbnail.content_type
             filename = f"{PurePath(filename).stem}.webp"
+    # Authorization and asset lookup are complete. Return the connection before streaming.
+    await db.close()
     try:
         stored = await run_in_threadpool(
             lambda: s3_client().get_object(

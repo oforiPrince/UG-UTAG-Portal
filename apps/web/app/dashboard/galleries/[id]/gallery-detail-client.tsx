@@ -184,7 +184,7 @@ export function GalleryDetailClient({
               alt={cover.caption ?? cover.media_name ?? record.title}
               className="object-cover"
               sizes="(max-width: 768px) 90vw, 28vw"
-              src={`/api/v1/media/${cover.media_asset_id}/content`}
+              src={`/api/v1/media/${cover.media_asset_id}/content?v=w960`}
             />
           )
         }
@@ -267,7 +267,7 @@ export function GalleryDetailClient({
                             : "(max-width: 640px) 100vw, 40vw"
                         }
                         priority={index === 0}
-                        src={`/api/v1/media/${item.media_asset_id}/content`}
+                        src={`/api/v1/media/${item.media_asset_id}/content?v=w480`}
                       />
                       <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-3 bg-gradient-to-t from-black/70 via-black/15 to-transparent px-4 pt-10 pb-3 text-white">
                         <span className="text-xs font-semibold">
