@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { publicApiResult } from "./api";
 import { getPublicSite, phoneHref } from "./public-site";
 
+vi.mock("next/server", () => ({ connection: async () => {} }));
 vi.mock("./api", () => ({ publicApiResult: vi.fn() }));
 
 afterEach(() => {

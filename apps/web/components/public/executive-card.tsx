@@ -17,8 +17,9 @@ export function ExecutiveCard({
 }) {
   return (
     <article
+      id={profile.id}
       className={cn(
-        "group flex overflow-hidden rounded-md border border-line bg-white text-center text-[#172f4d] shadow-[0_8px_26px_rgb(23_43_69_/_8%)]",
+        "group flex scroll-mt-36 overflow-hidden rounded-md border border-line bg-white text-center text-[#172f4d] shadow-[0_8px_26px_rgb(23_43_69_/_8%)]",
         compact && "shadow-lg",
       )}
     >

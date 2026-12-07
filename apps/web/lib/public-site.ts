@@ -1,3 +1,5 @@
+import { connection } from "next/server";
+
 import { publicApiResult } from "@/lib/api";
 
 export type PublicContact = {
@@ -49,6 +51,8 @@ export function phoneHref(phone: string) {
 }
 
 export async function getPublicSite() {
+  // The internal API is available to the running web service.
+  await connection();
   const [settingsResult, featuresResult] = await Promise.all([
     publicApiResult<Record<string, Record<string, unknown>>>(
       "/api/v1/public/settings",
