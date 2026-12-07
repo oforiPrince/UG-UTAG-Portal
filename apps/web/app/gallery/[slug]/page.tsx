@@ -22,7 +22,7 @@ export default async function GalleryDetailPage({
   if (!gallery) notFound();
 
   return (
-    <PublicShell>
+    <PublicShell stickyHeader={false}>
       <GalleryContent
         gallery={gallery}
         inlineAd={<AdSlotBanner slotKey="content-inline" context="article" />}
