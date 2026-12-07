@@ -1,4 +1,4 @@
-const CACHE = "ug-utag-public-v3";
+const CACHE = "ug-utag-public-v4";
 const OFFLINE_PAGE = "/offline-fallback.html";
 const PUBLIC_SECTIONS = new Set([
   "", "about", "contact", "events", "gallery", "leadership", "news",

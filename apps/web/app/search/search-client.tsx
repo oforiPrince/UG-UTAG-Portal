@@ -19,7 +19,7 @@ type Result = {
 };
 
 const publicPages = [
-  { title: "About UG UTAG", excerpt: "Learn about the University of Ghana branch and its work.", url: "/about" },
+  { title: "About UTAG UG", excerpt: "Learn about the University of Ghana branch and its work.", url: "/about" },
   { title: "Leadership", excerpt: "Meet the Executive Officers and Local Executive Council Members.", url: "/leadership" },
   { title: "News", excerpt: "Read the latest statements and association updates.", url: "/news" },
   { title: "Events", excerpt: "See upcoming meetings, forums, and workshops.", url: "/events" },

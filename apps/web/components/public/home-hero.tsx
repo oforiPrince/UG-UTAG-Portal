@@ -45,7 +45,7 @@ export function HomeHero({
     <section
       className="relative isolate overflow-hidden bg-[#061421] text-white"
       aria-roledescription={slides.length > 1 ? "carousel" : undefined}
-      aria-label="UG UTAG highlights"
+      aria-label="UTAG UG highlights"
     >
       <div className="absolute inset-0 -z-20 overflow-hidden lg:hidden" aria-hidden="true">
         {/* eslint-disable-next-line @next/next/no-img-element */}

@@ -134,7 +134,7 @@ export function ArticleContent({
             ) : (
               <p className="inline-flex items-center gap-2">
                 <CalendarDays className="size-3.5 text-gold" />
-                UG UTAG
+                UTAG UG
               </p>
             )}
             <p className="inline-flex items-center gap-2">
@@ -238,7 +238,7 @@ export function ArticleContent({
                 <div>
                   <dt className="text-xs font-bold text-muted">Published</dt>
                   <dd className="mt-1 font-semibold text-[#172f4d]">
-                    {publishedLabel ?? "UG UTAG"}
+                    {publishedLabel ?? "UTAG UG"}
                   </dd>
                 </div>
                 <div>
@@ -318,7 +318,7 @@ export function ArticleContent({
                   </MediaCover>
                   <div className="flex flex-1 flex-col p-5">
                     <p className="text-[.65rem] font-extrabold tracking-wide text-coral uppercase">
-                      {item.tags[0] ?? "UG UTAG news"}
+                      {item.tags[0] ?? "UTAG UG news"}
                     </p>
                     <h3 className="mt-2 text-base font-extrabold leading-snug text-[#172f4d] group-hover:text-coral">
                       {item.title}

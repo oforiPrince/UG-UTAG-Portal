@@ -239,7 +239,7 @@ export default async function Home() {
       <section className="mx-auto grid max-w-[82rem] gap-10 px-5 py-18 sm:px-6 lg:grid-cols-2 lg:items-center lg:gap-16 lg:px-8 lg:py-24">
         <div>
           <p className="text-[.72rem] font-extrabold tracking-[.15em] text-coral uppercase">
-            Welcome to UG UTAG
+            Welcome to UTAG UG
           </p>
           <h2 className="display-type mt-4 text-3xl leading-tight text-[#172f4d] sm:text-4xl">
             A united voice for University of Ghana academics
@@ -344,7 +344,7 @@ export default async function Home() {
           <div className="mx-auto max-w-[82rem]">
             <SectionHeading
               kicker="Our gallery"
-              title="UG UTAG in action"
+              title="UTAG UG in action"
               copy="A visual record of engagement, leadership, and academic community life."
             />
             <div className="mt-10 grid gap-3 md:grid-cols-[1.25fr_.75fr]">
@@ -462,7 +462,7 @@ export default async function Home() {
           <div className="mx-auto max-w-[82rem]">
             <SectionHeading
               kicker="Our news"
-              title="Latest from UG UTAG"
+              title="Latest from UTAG UG"
               copy="Official updates, statements, and stories from the Association."
             />
             <div className="mt-10 grid gap-6 lg:grid-cols-3">

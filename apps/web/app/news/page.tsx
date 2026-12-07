@@ -71,7 +71,7 @@ export default async function NewsPage() {
                 </MediaCover>
                 <div className="flex flex-1 flex-col p-6">
                   <p className="text-[.68rem] font-extrabold tracking-wide text-coral uppercase">
-                    {article.tags[0] ?? "UG UTAG news"}
+                    {article.tags[0] ?? "UTAG UG news"}
                   </p>
                   <h2 className="mt-3 text-xl font-extrabold leading-snug text-[#172f4d] group-hover:text-coral">
                     {article.title}

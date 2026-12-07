@@ -41,7 +41,7 @@ export default async function GalleryPage() {
         {galleries.length === 0 && (
           <PublicEmptyState
             title="No public galleries yet"
-            description="Approved photographs from UG UTAG activities will appear here with captions and credits."
+            description="Approved photographs from UTAG UG activities will appear here with captions and credits."
           />
         )}
         {galleries.map((gallery, index) => (

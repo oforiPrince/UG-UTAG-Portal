@@ -63,7 +63,7 @@ export default function AboutPage() {
               Who we are
             </p>
             <h2 className="display-type mt-4 text-3xl leading-tight text-[#172f4d] sm:text-4xl">
-              Welcome to UG UTAG
+              Welcome to UTAG UG
             </h2>
             <div className="mt-5 h-1 w-16 bg-gold" />
             <p className="mt-6 text-sm leading-7 text-muted sm:text-base">

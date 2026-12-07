@@ -946,7 +946,7 @@ const campaignFields: WorkspaceField[] = [
   { key: "target_url", label: "Destination URL", type: "url" },
   {
     key: "is_house_ad",
-    label: "House ad (UG UTAG own promotion)",
+    label: "House ad (UTAG UG own promotion)",
     type: "checkbox",
     defaultValue: false,
     help: "House ads can go live without an advertiser order. Paid inventory must stay unchecked and be linked from Orders.",
@@ -2152,7 +2152,7 @@ export const workspaces: Record<string, WorkspaceConfig> = {
   adverts: {
     title: "Advertising campaigns",
     description:
-      "Creatives that run on the public site. Paid campaigns must be linked to a paid order; house ads are for UG UTAG’s own promotions only.",
+      "Creatives that run on the public site. Paid campaigns must be linked to a paid order; house ads are for UTAG UG’s own promotions only.",
     endpoint: "/api/v1/adverts/campaigns",
     queryKey: "adverts",
     filters: [

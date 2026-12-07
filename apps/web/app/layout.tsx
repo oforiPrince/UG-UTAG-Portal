@@ -13,17 +13,17 @@ const inter = Inter({
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.PUBLIC_WEB_URL ?? "http://localhost:3000"),
   title: {
-    default: "UG UTAG — Scholarship, solidarity, and service",
-    template: "%s — UG UTAG",
+    default: "UTAG UG — Scholarship, solidarity, and service",
+    template: "%s — UTAG UG",
   },
   description:
     "The official portal of the University of Ghana branch of the University Teachers Association of Ghana.",
-  applicationName: "UG UTAG Portal",
+  applicationName: "UTAG UG Portal",
   manifest: "/manifest.webmanifest",
   openGraph: {
     type: "website",
-    siteName: "UG UTAG",
-    title: "UG UTAG",
+    siteName: "UTAG UG",
+    title: "UTAG UG",
     description: "The academic voice of the University of Ghana.",
   },
 };

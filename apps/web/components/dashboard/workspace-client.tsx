@@ -67,6 +67,7 @@ import { WorkspaceMediaField } from "@/components/dashboard/workspace-media-fiel
 import { GoogleDriveGalleryImport } from "@/components/dashboard/google-drive-gallery-import";
 import { GalleryPhoto } from "@/components/public/gallery-photo";
 import { API_URL, api } from "@/lib/api";
+import { formatUtagName } from "@/lib/branding";
 import { navigationItemForPath, navigation } from "@/lib/navigation";
 import {
   defaultDeliveryCapabilities,
@@ -1633,6 +1634,21 @@ function WorkspaceTableCell({
   );
 }
 
+function formatSiteSettingBranding(row: WorkspaceRow): WorkspaceRow {
+  const fields = typeof row.key === "string" ? SITE_SETTING_FIELDS[row.key] : undefined;
+  const { value } = row;
+  if (!fields || !value || typeof value !== "object" || Array.isArray(value)) return row;
+
+  const settings: Record<string, unknown> = { ...value };
+  for (const { key, type } of fields) {
+    const text = settings[key];
+    if ((!type || type === "textarea") && typeof text === "string") {
+      settings[key] = formatUtagName(text);
+    }
+  }
+  return { ...row, value: settings };
+}
+
 function settingHighlights(value: unknown) {
   let parsed = value;
   if (typeof value === "string") {
@@ -3078,7 +3094,9 @@ export function WorkspaceClient({
     visibleColumns.length > 0;
   const searchedRows = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    return rowsFrom(query.data).filter((row) => {
+    const records = rowsFrom(query.data);
+    const displayed = config.key === "settings" ? records.map(formatSiteSettingBranding) : records;
+    return displayed.filter((row) => {
       if (config.key === "settings" && row.key === "site.carousel") return false;
       return !needle || config.serverPagination?.searchParam ||
         Object.values(row).some((value) => display(value).toLowerCase().includes(needle));

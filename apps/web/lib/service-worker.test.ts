@@ -22,6 +22,7 @@ function setup() {
     keys: vi.fn().mockResolvedValue([
       "ug-utag-public-v2",
       "ug-utag-public-v3",
+      "ug-utag-public-v4",
       "other-app",
     ]),
     delete: vi.fn(),
@@ -71,7 +72,10 @@ describe("public service worker", () => {
     expect(skipWaiting).toHaveBeenCalledOnce();
 
     await runLifecycle("activate");
-    expect(caches.delete).toHaveBeenCalledExactlyOnceWith("ug-utag-public-v2");
+    expect(caches.delete.mock.calls).toEqual([
+      ["ug-utag-public-v2"],
+      ["ug-utag-public-v3"],
+    ]);
     expect(claim).toHaveBeenCalledOnce();
   });
 

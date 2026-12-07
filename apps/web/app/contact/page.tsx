@@ -15,7 +15,7 @@ export default async function ContactPage() {
     <PublicShell>
       <PageHero
         eyebrow="Contact"
-        title="Contact the UG UTAG Secretariat"
+        title="Contact the UTAG UG Secretariat"
         intro="For enquiries on the Association, media requests, and official correspondence, contact the Branch Secretariat."
       />
       <section className="mx-auto grid max-w-[82rem] gap-10 px-5 py-16 sm:px-6 lg:grid-cols-[.72fr_1.28fr] lg:px-8 lg:py-22">

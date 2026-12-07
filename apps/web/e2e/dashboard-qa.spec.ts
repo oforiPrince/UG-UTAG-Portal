@@ -127,7 +127,7 @@ async function mockApi(
       },
       "/api/v1/admin/integrations/email": {
         sender_email: "no-reply@example.test",
-        sender_name: "UG UTAG Portal",
+        sender_name: "UTAG UG Portal",
         relay_host: null,
         relay_port: 587,
         relay_ready: false,
@@ -1207,7 +1207,7 @@ test("saves email settings and sends a test from System configuration", async ({
   const endpoint = "/api/v1/admin/integrations/email";
   const configuration = {
     sender_email: "no-reply@example.test",
-    sender_name: "UG UTAG Portal",
+    sender_name: "UTAG UG Portal",
     relay_host: "smtp.example.test",
     relay_port: 587,
     relay_ready: true,
@@ -1221,7 +1221,7 @@ test("saves email settings and sends a test from System configuration", async ({
     if (route.request().method() === "PUT") {
       expect(route.request().postDataJSON()).toEqual({
         sender_email: "secretariat@example.test",
-        sender_name: "UG UTAG Portal",
+        sender_name: "UTAG UG Portal",
         username: "smtp-fixture",
         password: "smtp-fixture-password",
       });
@@ -1404,7 +1404,7 @@ test("follows the device theme on sign-in and dashboard pages", async ({
 
   const signIn = page.getByRole("region", { name: "Member sign in" });
   const email = page.getByRole("textbox", { name: "Email", exact: true });
-  const logo = signIn.getByRole("img", { name: "UG UTAG", exact: true });
+  const logo = signIn.getByRole("img", { name: "UTAG UG", exact: true });
   await expect(signIn).toHaveCSS("color-scheme", "dark");
   await expect(signIn).toHaveCSS("background-color", "rgb(18, 31, 50)");
   await expect(email).toHaveCSS("background-color", "rgb(14, 24, 41)");
@@ -2438,7 +2438,7 @@ test("moderation previews the five publishing formats in a responsive queue", as
         media_asset_id: "approved-photo",
         caption: "Members at orientation",
         alt_text: "Attendees seated at orientation",
-        credit: "UG UTAG",
+        credit: "UTAG UG",
         publishing_visible: true,
       },
       {

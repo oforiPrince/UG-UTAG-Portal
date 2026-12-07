@@ -21,7 +21,7 @@ export default function LoginPage() {
           Member sign in
         </h1>
         <LogoArtwork
-          alt="UG UTAG"
+          alt="UTAG UG"
           className="mx-auto mb-8 w-60 sm:mb-9 sm:w-64"
         />
         <p className="mb-6 text-center text-sm leading-6 text-muted">

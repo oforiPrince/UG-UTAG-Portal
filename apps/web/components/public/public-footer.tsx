@@ -57,7 +57,7 @@ export function PublicFooter({
           </p>
         </div>
         <div>
-          <h2 className="text-sm font-extrabold text-gold">About UG UTAG</h2>
+          <h2 className="text-sm font-extrabold text-gold">About UTAG UG</h2>
           <div className="mt-5 grid gap-3 text-sm text-white/68">
             <Link href="/about" className="hover:text-white">
               About us

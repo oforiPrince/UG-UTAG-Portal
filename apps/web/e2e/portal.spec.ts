@@ -63,7 +63,7 @@ test("protected dashboard redirects unauthenticated visitors", async ({
 }) => {
   await page.goto("/dashboard/members");
   await expect(page).toHaveURL(/\/login\?next=%2Fdashboard%2Fmembers/);
-  await expect(page.getByRole("img", { name: "UG UTAG", exact: true })).toBeVisible();
+  await expect(page.getByRole("img", { name: "UTAG UG", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
 });
 

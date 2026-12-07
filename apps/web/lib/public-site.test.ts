@@ -72,11 +72,15 @@ describe("public footer description", () => {
     {
       saved: "Internal resources are available through the secure member portal.",
       expected:
-        "UG UTAG represents teaching and research staff at the University of Ghana and advocates for academic freedom and better conditions of service.",
+        "UTAG UG represents teaching and research staff at the University of Ghana and advocates for academic freedom and better conditions of service.",
     },
     {
       saved: "Our branch promotes teaching and research.",
       expected: "Our branch promotes teaching and research.",
+    },
+    {
+      saved: "The UG UTAG branch promotes academic freedom.",
+      expected: "The UTAG UG branch promotes academic freedom.",
     },
   ])("displays an appropriate description for $saved", async ({ saved, expected }) => {
     vi.mocked(publicApiResult)

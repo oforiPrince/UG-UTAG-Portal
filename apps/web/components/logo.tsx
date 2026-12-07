@@ -80,7 +80,7 @@ export function Logo({
     <Link
       href="/"
       className="inline-flex shrink-0 items-center"
-      aria-label="UG UTAG home"
+      aria-label="UTAG UG home"
     >
       <LogoArtwork
         surface={surface}

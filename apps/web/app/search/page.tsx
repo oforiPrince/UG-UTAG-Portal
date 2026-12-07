@@ -18,7 +18,7 @@ export default async function SearchPage({
     <PublicShell>
       <PageHero
         eyebrow="Search"
-        title="Search the UG UTAG website"
+        title="Search the UTAG UG website"
         intro="Find news, events, public resources, and leadership information."
       />
       <section className="mx-auto max-w-4xl px-5 py-14 sm:px-6 lg:py-18">

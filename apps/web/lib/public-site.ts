@@ -1,6 +1,7 @@
 import { connection } from "next/server";
 
 import { publicApiResult } from "@/lib/api";
+import { formatUtagName } from "@/lib/branding";
 
 export type PublicContact = {
   email: string;
@@ -29,7 +30,7 @@ const defaultContact: PublicContact = {
 const defaultFooter: PublicFooterSettings = {
   copyright_name: "University of Ghana Branch of UTAG",
   membership_note:
-    "UG UTAG represents teaching and research staff at the University of Ghana and advocates for academic freedom and better conditions of service.",
+    "UTAG UG represents teaching and research staff at the University of Ghana and advocates for academic freedom and better conditions of service.",
 };
 
 const legacyFooterNote =
@@ -78,13 +79,13 @@ export async function getPublicSite() {
       ),
     },
     footer: {
-      copyright_name: stringSetting(
-        footer,
-        "copyright_name",
-        defaultFooter.copyright_name,
+      copyright_name: formatUtagName(
+        stringSetting(footer, "copyright_name", defaultFooter.copyright_name),
       ),
       membership_note:
-        footerDescription === legacyFooterNote ? defaultFooter.membership_note : footerDescription,
+        footerDescription === legacyFooterNote
+          ? defaultFooter.membership_note
+          : formatUtagName(footerDescription),
     },
     features: { ...defaultFeatures, ...featuresResult.data },
     unavailable: settingsResult.unavailable || featuresResult.unavailable,
