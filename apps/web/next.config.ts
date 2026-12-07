@@ -53,6 +53,10 @@ const nextConfig: NextConfig = {
     ];
     return [
       {
+        source: "/sw.js",
+        headers: [{ key: "Cache-Control", value: "no-cache" }],
+      },
+      {
         // Allow same-origin iframes for public media so news/event PDFs can
         // open inline without downloading.
         source: "/api/v1/public/media/:path*",

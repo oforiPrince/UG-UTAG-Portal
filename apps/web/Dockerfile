@@ -20,7 +20,8 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/apps/web/node_modules ./apps/web/node_modules
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY apps/web ./apps/web
-RUN pnpm --filter @utag/web build
+# Give each build a version so an older browser tab can switch to it safely.
+RUN NEXT_DEPLOYMENT_ID="$(node -p 'require("node:crypto").randomUUID()')" pnpm --filter @utag/web build
 
 FROM node:22-alpine AS runner
 ENV NODE_ENV=production
