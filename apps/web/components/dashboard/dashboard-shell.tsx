@@ -180,13 +180,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   const sidebar = (mobile: boolean) => (
     <>
-      <div className="flex min-h-[5.25rem] items-center justify-between gap-3 border-b border-white/10 px-5">
-        <div className="grid justify-items-start gap-0.5">
-          <Logo surface="dark" compact />
-          <span className="pl-0.5 text-[.69rem] font-semibold tracking-[.08em] text-slate-300 uppercase">
-            UG UTAG Member Portal
-          </span>
-        </div>
+      <div className="flex min-h-16 items-center justify-between gap-3 border-b border-white/10 px-5">
+        <Logo surface="dark" compact />
         {mobile && (
           <button
             className="grid size-10 place-items-center rounded-full text-white/75"

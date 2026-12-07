@@ -147,7 +147,9 @@ function SectionHeading({
 }) {
   return (
     <div className="mx-auto max-w-3xl text-center">
-      <p className="text-[.72rem] font-extrabold tracking-[.15em] text-coral uppercase">
+      <p
+        className={`text-[.72rem] font-extrabold tracking-[.15em] uppercase ${inverse ? "text-white" : "text-coral"}`}
+      >
         {kicker}
       </p>
       <h2

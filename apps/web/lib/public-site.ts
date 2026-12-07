@@ -29,8 +29,11 @@ const defaultContact: PublicContact = {
 const defaultFooter: PublicFooterSettings = {
   copyright_name: "University of Ghana Branch of UTAG",
   membership_note:
-    "Representing teaching and research staff while advancing academic excellence, professional welfare, and service to the University community.",
+    "UG UTAG represents teaching and research staff at the University of Ghana and advocates for academic freedom and better conditions of service.",
 };
+
+const legacyFooterNote =
+  "Internal resources are available through the secure member portal.";
 
 const defaultFeatures: PublicFeatures = {
   "public-resources": true,
@@ -62,6 +65,7 @@ export async function getPublicSite() {
   ]);
   const contact = settingsResult.data["site.contact"] ?? {};
   const footer = settingsResult.data["site.footer"] ?? {};
+  const footerDescription = stringSetting(footer, "membership_note", defaultFooter.membership_note);
   return {
     contact: {
       email: stringSetting(contact, "email", defaultContact.email),
@@ -79,11 +83,8 @@ export async function getPublicSite() {
         "copyright_name",
         defaultFooter.copyright_name,
       ),
-      membership_note: stringSetting(
-        footer,
-        "membership_note",
-        defaultFooter.membership_note,
-      ),
+      membership_note:
+        footerDescription === legacyFooterNote ? defaultFooter.membership_note : footerDescription,
     },
     features: { ...defaultFeatures, ...featuresResult.data },
     unavailable: settingsResult.unavailable || featuresResult.unavailable,

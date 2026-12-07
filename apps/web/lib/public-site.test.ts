@@ -66,3 +66,28 @@ describe("public site contact settings", () => {
     expect(site.contact.phone).toBe("+233 20 000 0000");
   });
 });
+
+describe("public footer description", () => {
+  it.each([
+    {
+      saved: "Internal resources are available through the secure member portal.",
+      expected:
+        "UG UTAG represents teaching and research staff at the University of Ghana and advocates for academic freedom and better conditions of service.",
+    },
+    {
+      saved: "Our branch promotes teaching and research.",
+      expected: "Our branch promotes teaching and research.",
+    },
+  ])("displays an appropriate description for $saved", async ({ saved, expected }) => {
+    vi.mocked(publicApiResult)
+      .mockResolvedValueOnce({
+        data: { "site.footer": { membership_note: saved } },
+        unavailable: false,
+      })
+      .mockResolvedValueOnce({ data: {}, unavailable: false });
+
+    const { footer } = await getPublicSite();
+
+    expect(footer.membership_note).toBe(expected);
+  });
+});

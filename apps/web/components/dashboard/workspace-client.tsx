@@ -169,7 +169,7 @@ const SITE_SETTING_FIELDS: Record<
   ],
   "site.footer": [
     { key: "copyright_name", label: "Copyright name" },
-    { key: "membership_note", label: "Membership note", type: "textarea" },
+    { key: "membership_note", label: "Public footer description", type: "textarea" },
   ],
 };
 
