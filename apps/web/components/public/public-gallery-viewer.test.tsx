@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   PublicGalleryViewer,
@@ -39,7 +39,10 @@ const images: PublicGalleryImage[] = [
   },
 ];
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 beforeAll(() => {
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
@@ -91,7 +94,7 @@ describe("PublicGalleryViewer", () => {
       id: `photo-${index + 1}`,
       alt_text: `Forum picture ${index + 1}`,
     }));
-    render(<PublicGalleryViewer galleryTitle="Member forum" images={album} />);
+    render(<PublicGalleryViewer appearance="dashboard" galleryTitle="Member forum" images={album} />);
 
     const toolbar = within(
       screen.getByRole("navigation", { name: "Photo pages" }),
@@ -125,6 +128,41 @@ describe("PublicGalleryViewer", () => {
     const dialog = screen.getByRole("dialog");
     fireEvent.keyDown(dialog, { key: "Home" });
     expect(within(dialog).getByText("Image 1 of 181")).toBeTruthy();
+  });
+
+  it("appends photos in the public grid when the visitor scrolls or uses Load more", () => {
+    const album = Array.from({ length: 38 }, (_, index) => ({
+      ...images[0],
+      id: `photo-${index + 1}`,
+    }));
+    let intersect: (entries: { isIntersecting: boolean }[]) => void;
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback: typeof intersect) {
+        intersect = callback;
+      }
+
+      observe() {}
+      disconnect() {}
+    });
+    render(<PublicGalleryViewer galleryTitle="Member forum" images={album} />);
+
+    expect(screen.queryByRole("navigation", { name: "Photo pages" })).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("18 of 38 photos");
+    expect(screen.getAllByRole("button", { name: /Open image/ })).toHaveLength(18);
+    const firstPhoto = screen.getByRole("button", { name: "Open image 1 of 38" });
+
+    act(() => intersect([{ isIntersecting: true }]));
+
+    expect(screen.getByRole("status").textContent).toBe("36 of 38 photos");
+    expect(screen.getByRole("button", { name: "Open image 1 of 38" })).toBe(firstPhoto);
+    expect(screen.getAllByRole("button", { name: /Open image/ })).toHaveLength(36);
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more photos" }));
+
+    expect(screen.getByRole("status").textContent).toBe("38 of 38 photos");
+    expect(screen.queryByRole("button", { name: "Load more photos" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open image 38 of 38" }));
+    expect(within(screen.getByRole("dialog")).getByText("Image 38 of 38")).toBeTruthy();
   });
 
   it("keeps a failed viewing request recoverable without leaving the gallery", () => {

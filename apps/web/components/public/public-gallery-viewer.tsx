@@ -338,6 +338,7 @@ function GalleryTile({
       >
         <button
           aria-label={`Open image ${index + 1} of ${total}`}
+          data-gallery-photo-index={index}
           className="group absolute inset-0 block size-full cursor-zoom-in overflow-hidden rounded-[inherit] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-gold"
           onClick={(event) => onOpen(index, event.currentTarget)}
           type="button"
@@ -460,20 +461,58 @@ export function PublicGalleryViewer({
 }: PublicGalleryViewerProps) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [requestedPage, setRequestedPage] = useState(0);
+  const [publicPhotoLimit, setPublicPhotoLimit] = useState(photosPerPage);
+  const galleryRef = useRef<HTMLDivElement>(null);
+  const loadMoreRef = useRef<HTMLButtonElement>(null);
   const openerRef = useRef<HTMLButtonElement | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
   const dashboard = appearance === "dashboard";
   const pages = Math.ceil(images.length / photosPerPage);
   const page = Math.min(requestedPage, Math.max(pages - 1, 0));
-  const start = page * photosPerPage;
-  const visible = images.slice(start, start + photosPerPage);
+  const start = dashboard ? page * photosPerPage : 0;
+  const visible = images.slice(
+    start,
+    dashboard ? start + photosPerPage : publicPhotoLimit,
+  );
   const end = start + visible.length;
-  const openingSpread = !dashboard && page === 0 && visible.length >= 3;
+  const openingSpread = !dashboard && visible.length >= 3;
   const featureCount = openingSpread ? 3 : 0;
+  const hasMorePublicPhotos = !dashboard && end < images.length;
+  const nextPublicLimit = Math.min(publicPhotoLimit + photosPerPage, images.length);
   const range =
     pages > 1
-      ? `${visible.length === 1 ? end : `${start + 1}–${end}`} of ${images.length} photos`
+      ? `${dashboard && visible.length > 1 ? `${start + 1}–${end}` : end} of ${images.length} photos`
       : `${images.length} ${images.length === 1 ? "photo" : "photos"}`;
+
+  useEffect(() => {
+    const button = loadMoreRef.current;
+    if (
+      !hasMorePublicPhotos ||
+      activeIndex !== null ||
+      !button ||
+      typeof IntersectionObserver === "undefined"
+    ) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        setPublicPhotoLimit((limit) => Math.max(limit, nextPublicLimit));
+      },
+      { rootMargin: "0px 0px 240px 0px" },
+    );
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, [activeIndex, hasMorePublicPhotos, nextPublicLimit, publicPhotoLimit]);
+
+  function loadMorePhotos() {
+    setPublicPhotoLimit((limit) => Math.max(limit, nextPublicLimit));
+    window.requestAnimationFrame(() => {
+      galleryRef.current
+        ?.querySelector<HTMLButtonElement>(`[data-gallery-photo-index="${end}"]`)
+        ?.focus();
+    });
+  }
 
   function changePage(next: number) {
     setRequestedPage(next);
@@ -512,7 +551,7 @@ export function PublicGalleryViewer({
   }
 
   return (
-    <div className={cn("@container min-w-0", dashboard && "p-3 sm:p-5")}>
+    <div ref={galleryRef} className={cn("@container min-w-0", dashboard && "p-3 sm:p-5")}>
       <div
         ref={toolbarRef}
         tabIndex={-1}
@@ -534,7 +573,7 @@ export function PublicGalleryViewer({
             {range}
           </p>
         </div>
-        {pages > 1 && (
+        {dashboard && pages > 1 && (
           <nav
             aria-label="Photo pages"
             className="flex flex-wrap items-center gap-1.5"
@@ -585,7 +624,20 @@ export function PublicGalleryViewer({
         </div>
       )}
 
-      {pages > 1 && (
+      {hasMorePublicPhotos && (
+        <div className="mt-5 flex justify-center border-t border-line pt-4 [overflow-anchor:none]">
+          <button
+            ref={loadMoreRef}
+            className="inline-flex min-h-11 items-center rounded-lg border border-line bg-paper px-4 text-sm font-semibold text-ink hover:bg-panel"
+            onClick={loadMorePhotos}
+            type="button"
+          >
+            Load more photos
+          </button>
+        </div>
+      )}
+
+      {dashboard && pages > 1 && (
         <nav
           aria-label="Photo pages at end of grid"
           className="mt-5 flex items-center justify-between gap-3 border-t border-line pt-4"

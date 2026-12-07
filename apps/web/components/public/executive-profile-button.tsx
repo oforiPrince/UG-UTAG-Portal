@@ -100,7 +100,7 @@ function ExecutiveProfileModal({
       ref={dialogRef}
       aria-describedby={profile.summary ? descriptionId : undefined}
       aria-labelledby={titleId}
-      className="m-auto max-h-none w-[calc(100%-2rem)] max-w-[46rem] overflow-hidden rounded-xl bg-white p-0 text-left text-[#172b45] shadow-xl backdrop:bg-[#07182c]/40"
+      className="m-auto max-h-none w-[calc(100%-2rem)] max-w-[46rem] overflow-hidden rounded-xl bg-white p-0 text-left text-[#172b45] shadow-xl backdrop:bg-[#07182c]/40 backdrop:backdrop-blur-[2px]"
       onClick={(event) => {
         if (event.target === event.currentTarget) dialogRef.current?.close();
       }}
