@@ -13,8 +13,9 @@ import { WorkspaceClient } from "@/components/dashboard/workspace-client";
 import { api } from "@/lib/api";
 import { workspaces } from "@/lib/workspaces";
 
+const { replaceRoute } = vi.hoisted(() => ({ replaceRoute: vi.fn() }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  useRouter: () => ({ replace: replaceRoute, push: vi.fn() }),
   usePathname: () => "/dashboard/members",
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -42,6 +43,7 @@ function renderWorkspace(config = workspaces.members) {
 describe("workspace list chrome", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.history.replaceState(null, "", "/dashboard/members");
   });
 
   it("renders members as a dense table without a duplicate page intro", async () => {
@@ -159,7 +161,8 @@ describe("workspace list chrome", () => {
     })).toBe(true));
   });
 
-  it("numbers server-paginated rows in the filtered order returned by the API", async () => {
+  it("numbers filtered server-paginated rows and updates the URL without route navigation", async () => {
+    window.history.replaceState(null, "", "/dashboard/members?source=directory#table");
     const members = Array.from({ length: 36 }, (_, index) => ({
       id: `member-${index + 1}`,
       full_name: `Member ${index + 1}`,
@@ -221,6 +224,19 @@ describe("workspace list chrome", () => {
     const firstRow = screen.getAllByRole("row")[1];
     expect(firstRow.textContent).toContain("Member 13");
     expect(within(firstRow).getAllByRole("cell")[0].textContent).toBe("16");
+    const url = new URL(window.location.href);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      page: "2",
+      sort_by: "full_name",
+      sort_dir: "desc",
+      source: "directory",
+      status: "active",
+    });
+    expect(url.hash).toBe("#table");
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+    expect(new URLSearchParams(window.location.search).has("page")).toBe(false);
+    expect(replaceRoute).not.toHaveBeenCalled();
   });
 
   it("numbers client-paginated rows after filtering and sorting", async () => {

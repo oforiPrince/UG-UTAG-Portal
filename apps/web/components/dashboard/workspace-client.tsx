@@ -2977,7 +2977,9 @@ export function WorkspaceClient({
 
   useEffect(() => {
     if (tableAuthorizationPending) return;
-    const params = new URLSearchParams(searchParams.toString());
+    const { pathname, search, hash } = window.location;
+    const params = new URLSearchParams(search);
+    const current = params.toString();
     if (debouncedSearch.trim()) params.set("q", debouncedSearch.trim());
     else params.delete("q");
     for (const filter of filterDefinitions) {
@@ -2998,19 +3000,15 @@ export function WorkspaceClient({
     if (page > 1) params.set("page", String(page));
     else params.delete("page");
     const query = params.toString();
-    const next = query ? `${pathname}?${query}` : pathname;
-    const current = searchParams.toString()
-      ? `${pathname}?${searchParams.toString()}`
-      : pathname;
-    if (next !== current) router.replace(next, { scroll: false });
+    // The workspace owns these parameters and updates its rows independently of the route.
+    if (query !== current) {
+      window.history.replaceState(null, "", `${pathname}${query ? `?${query}` : ""}${hash}`);
+    }
   }, [
     filterDefinitions,
     debouncedSearch,
     filters,
     page,
-    pathname,
-    router,
-    searchParams,
     sort,
     tableAuthorizationPending,
     user.data,
@@ -3140,6 +3138,20 @@ export function WorkspaceClient({
   useEffect(() => {
     if (gridScroll.current) gridScroll.current.scrollTop = 0;
   }, [currentPage, filters, search, sort]);
+
+  useLayoutEffect(() => {
+    const grid = gridScroll.current;
+    if (!grid?.style.minBlockSize || query.isPlaceholderData) return;
+    const frame = requestAnimationFrame(() => grid.style.removeProperty("min-block-size"));
+    return () => cancelAnimationFrame(frame);
+  }, [currentPage, query.data, query.isPlaceholderData]);
+
+  function changePage(nextPage: number) {
+    const grid = gridScroll.current;
+    // Keep the grid from briefly collapsing while React replaces its rows in WebKit.
+    if (grid) grid.style.minBlockSize = `${grid.clientHeight}px`;
+    setPage(nextPage);
+  }
 
   function selectRows(ids: string[]) {
     setRowSelection(ids.length ? { scope: selectionScope, ids } : null);
@@ -4288,7 +4300,7 @@ export function WorkspaceClient({
               </span>
             )}
             {recordTotal > 0 && (
-              <DashboardPagination page={currentPage} pages={pageCount} onPage={setPage} label={`${config.title} pages`} />
+              <DashboardPagination page={currentPage} pages={pageCount} onPage={changePage} label={`${config.title} pages`} />
             )}
           </div>
         )}
