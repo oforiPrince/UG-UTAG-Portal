@@ -54,6 +54,22 @@ services:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-utag}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-change-me}
       RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_DEFAULT_VHOST:-utag}
+    # Drive imports can exceed RabbitMQ's default 30-minute acknowledgement timeout.
+    post_start:
+      - user: rabbitmq
+        command:
+          - /bin/sh
+          - -ec
+          - |
+            timeout 90 sh -ec '
+              until [ -s /var/lib/rabbitmq/.erlang.cookie ] &&
+                    rabbitmqctl --quiet --timeout 5 await_startup; do
+                sleep 1
+              done
+            '
+            exec rabbitmqctl --quiet --timeout 30 set_policy \
+              --vhost "$${RABBITMQ_DEFAULT_VHOST}" --apply-to classic_queues \
+              utag-imports-consumer-timeout '^imports$$' '{"consumer-timeout":5400000}'
     volumes:
       - portal_rabbitmq:/var/lib/rabbitmq
     ports:
