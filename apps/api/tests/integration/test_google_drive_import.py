@@ -283,7 +283,7 @@ async def test_google_drive_import_queues_job(client, session_factory, monkeypat
 
 
 @pytest.mark.asyncio
-async def test_google_drive_import_can_grow_an_album_past_500_photos(
+async def test_google_drive_import_only_counts_new_attachments_toward_the_limit(
     session_factory, monkeypatch
 ) -> None:  # type: ignore[no-untyped-def]
     gallery_id, connection_id, job_id = new_id(), new_id(), new_id()
@@ -351,11 +351,13 @@ async def test_google_drive_import_can_grow_an_album_past_500_photos(
     async def list_images(
         _access_token: str, _folder_id: str, *, max_bytes: int
     ) -> tuple[list[DriveFile], list[DriveFile]]:
-        return [photo], []
+        original = DriveFile(id="existing", name="existing.jpg", mime_type="image/jpeg", size=3)
+        return [original, photo], []
 
-    async def download(_access_token: str, _file_id: str, *, max_bytes: int) -> bytes:
-        return b"new"
+    async def download(_access_token: str, file_id: str, *, max_bytes: int) -> bytes:
+        return b"new" if file_id == photo.id else b"old"
 
+    monkeypatch.setattr(tasks, "MAX_GALLERY_IMAGES", 501)
     monkeypatch.setattr(tasks, "SessionFactory", session_factory)
     monkeypatch.setattr(tasks, "s3_client", lambda: None)
     monkeypatch.setattr(tasks.drive, "ensure_access_token", access_token)
@@ -373,6 +375,7 @@ async def test_google_drive_import_can_grow_an_album_past_500_photos(
         )
         assert job is not None
         assert job.status == "completed"
+        assert job.result_json["listed"] == 2
         assert job.result_json["skipped_capacity"] == 0
         assert job.result_json["attached"] == 1
         assert added_item is not None

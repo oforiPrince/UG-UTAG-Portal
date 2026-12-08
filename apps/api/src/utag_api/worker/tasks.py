@@ -682,14 +682,12 @@ async def _import_google_drive_folder(job_id: UUID) -> None:
         existing_media_ids = {item.media_asset_id for item in existing_items}
         next_position = (existing_items[-1].position + 1) if existing_items else 0
         capacity = max(0, MAX_GALLERY_IMAGES - len(existing_items))
-        skipped_capacity = max(0, len(importable) - capacity)
-        importable = importable[:capacity]
+        skipped_capacity = 0
 
         job.progress = 15
         job.result_json = {
-            "listed": len(importable) + len(oversized) + skipped_capacity,
+            "listed": len(importable) + len(oversized),
             "oversized": len(oversized),
-            "skipped_capacity": skipped_capacity,
         }
         await db.commit()
 
@@ -701,6 +699,9 @@ async def _import_google_drive_folder(job_id: UUID) -> None:
         total = max(len(importable), 1)
 
         for index, file in enumerate(importable):
+            if len(attached_ids) >= capacity:
+                skipped_capacity = len(importable) - index
+                break
             try:
                 access_token = await drive.ensure_access_token(connection)
                 await db.commit()
@@ -783,11 +784,11 @@ async def _import_google_drive_folder(job_id: UUID) -> None:
                             allow_download=True,
                         )
                     )
+                    gallery.version += 1
+                    await db.commit()
                     next_position += 1
                     existing_media_ids.add(asset.id)
                     attached_ids.append(str(asset.id))
-                    gallery.version += 1
-                await db.commit()
             except Exception:
                 failed += 1
                 logger.exception(
