@@ -408,7 +408,9 @@ def _clamav_scan(source: BinaryIO) -> None:
         raise RuntimeError(f"Malware scan rejected object: {result[:200]}")
 
 
-def _image_variants(asset: MediaAsset, source_stream: BinaryIO) -> list[dict[str, object]]:
+def _image_variants(
+    asset: MediaAsset, source_stream: BinaryIO, *, original_storage_key: str
+) -> list[dict[str, object]]:
     if not asset.content_type.startswith("image/"):
         return []
     variants: list[dict[str, object]] = []
@@ -429,7 +431,7 @@ def _image_variants(asset: MediaAsset, source_stream: BinaryIO) -> list[dict[str
             "id": new_id(),
             "asset_id": asset.id,
             "variant": "original",
-            "storage_key": asset.storage_key,
+            "storage_key": original_storage_key,
             "content_type": asset.content_type,
             "byte_size": asset.byte_size,
             "width": source.width,
@@ -486,6 +488,7 @@ def process_media(asset_id: str) -> None:
     if asset is None or asset.status != "scanning":
         return
     client = s3_client()
+    clean_key = f"media/{asset.id}/{safe_filename(asset.original_filename)}"
     try:
         body = client.get_object(Bucket=settings.media_bucket, Key=asset.storage_key)["Body"]
         with tempfile.TemporaryFile() as quarantined:
@@ -496,8 +499,7 @@ def process_media(asset_id: str) -> None:
             if digest.hexdigest() != asset.sha256:
                 raise RuntimeError("File checksum verification failed")
             _clamav_scan(quarantined)
-            variant_rows = _image_variants(asset, quarantined)
-        clean_key = f"media/{asset.id}/{safe_filename(asset.original_filename)}"
+            variant_rows = _image_variants(asset, quarantined, original_storage_key=clean_key)
         client.copy_object(
             Bucket=settings.media_bucket,
             Key=clean_key,
@@ -592,7 +594,9 @@ def ensure_media_variants(asset_id: str) -> None:
         for chunk in iter(lambda: body.read(1024 * 1024), b""):
             source.write(chunk)
         variant_rows = [
-            row for row in _image_variants(asset, source) if row["variant"] not in existing
+            row
+            for row in _image_variants(asset, source, original_storage_key=asset.storage_key)
+            if row["variant"] not in existing
         ]
 
     async def persist() -> None:

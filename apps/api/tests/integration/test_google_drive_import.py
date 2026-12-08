@@ -1,8 +1,11 @@
+import asyncio
 import hashlib
+import io
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
+from PIL import Image
 from sqlalchemy import select
 
 from utag_api.config import Settings, get_settings
@@ -13,11 +16,13 @@ from utag_api.models import (
     GalleryItem,
     GoogleDriveConnection,
     MediaAsset,
+    MediaVariant,
     Session,
     User,
 )
 from utag_api.security import encrypt_text
 from utag_api.services.google_drive import DriveFile, sign_oauth_state
+from utag_api.services.storage import quarantine_key
 from utag_api.worker import tasks
 
 
@@ -380,3 +385,48 @@ async def test_google_drive_import_only_counts_new_attachments_toward_the_limit(
         assert job.result_json["attached"] == 1
         assert added_item is not None
         assert added_item.media_asset_id == extra.id
+
+
+@pytest.mark.asyncio
+async def test_processed_photo_variant_points_to_published_original(
+    session_factory, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
+    from unittest.mock import Mock
+
+    source = io.BytesIO()
+    Image.new("RGB", (32, 32)).save(source, format="JPEG")
+    content = source.getvalue()
+    asset_id = new_id()
+    async with session_factory() as session:
+        session.add(
+            MediaAsset(
+                id=asset_id,
+                storage_key=quarantine_key(asset_id, "photo.jpg"),
+                original_filename="photo.jpg",
+                content_type="image/jpeg",
+                byte_size=len(content),
+                sha256=hashlib.sha256(content).hexdigest(),
+                status="scanning",
+            )
+        )
+        await session.commit()
+
+    storage = Mock()
+    storage.get_object.return_value = {"Body": io.BytesIO(content)}
+    monkeypatch.setattr(tasks, "SessionFactory", session_factory)
+    monkeypatch.setattr(tasks, "s3_client", lambda: storage)
+    monkeypatch.setattr(tasks, "_clamav_scan", lambda _source: None)
+
+    await asyncio.to_thread(tasks.process_media, str(asset_id))
+
+    async with session_factory() as session:
+        asset = await session.get(MediaAsset, asset_id)
+        original = await session.scalar(
+            select(MediaVariant).where(
+                MediaVariant.asset_id == asset_id, MediaVariant.variant == "original"
+            )
+        )
+        assert asset is not None
+        assert asset.status == "ready"
+        assert original is not None
+        assert original.storage_key == asset.storage_key == f"media/{asset_id}/photo.jpg"
