@@ -96,6 +96,20 @@ def test_gallery_accepts_per_image_download_blocks() -> None:
     assert gallery.blocked_download_media_ids == [selected]
 
 
+def test_gallery_accepts_a_727_photo_album_with_download_controls() -> None:
+    from utag_api.schemas.domain import GalleryCreate
+
+    images = [UUID(int=index) for index in range(1, 728)]
+    gallery = GalleryCreate(
+        title="Large photo album",
+        status="published",
+        media_asset_ids=images,
+        blocked_download_media_ids=images,
+    )
+    assert gallery.media_asset_ids == images
+    assert gallery.blocked_download_media_ids == images
+
+
 def test_document_requires_at_least_one_file() -> None:
     with pytest.raises(ValidationError):
         DocumentCreate(title="Document without a file")

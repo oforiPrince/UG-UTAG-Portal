@@ -1,3 +1,4 @@
+import hashlib
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -9,12 +10,15 @@ from utag_api.database import new_id
 from utag_api.models import (
     BackgroundJob,
     Gallery,
+    GalleryItem,
     GoogleDriveConnection,
+    MediaAsset,
     Session,
     User,
 )
 from utag_api.security import encrypt_text
-from utag_api.services.google_drive import sign_oauth_state
+from utag_api.services.google_drive import DriveFile, sign_oauth_state
+from utag_api.worker import tasks
 
 
 async def _login(client):  # type: ignore[no-untyped-def]
@@ -276,3 +280,100 @@ async def test_google_drive_import_queues_job(client, session_factory, monkeypat
         assert gallery is not None
 
     get_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_google_drive_import_can_grow_an_album_past_500_photos(
+    session_factory, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
+    gallery_id, connection_id, job_id = new_id(), new_id(), new_id()
+    photo = DriveFile(id="new-photo", name="new.jpg", mime_type="image/jpeg", size=3)
+    async with session_factory() as session:
+        owner_id = await session.scalar(select(User.id))
+        original = MediaAsset(
+            id=new_id(),
+            storage_key="original.jpg",
+            original_filename="original.jpg",
+            content_type="image/jpeg",
+            byte_size=3,
+            sha256=hashlib.sha256(b"old").hexdigest(),
+            status="ready",
+            is_private=False,
+        )
+        extra = MediaAsset(
+            id=new_id(),
+            storage_key=photo.name,
+            original_filename=photo.name,
+            content_type=photo.mime_type,
+            byte_size=photo.size,
+            sha256=hashlib.sha256(b"new").hexdigest(),
+            status="ready",
+            is_private=False,
+        )
+        session.add_all(
+            [
+                Gallery(id=gallery_id, slug="large-gallery", title="Large gallery"),
+                GoogleDriveConnection(
+                    id=connection_id,
+                    user_id=owner_id,
+                    google_sub="test-google-sub",
+                    google_email="editor@example.com",
+                    access_token_encrypted=b"unused",
+                    refresh_token_encrypted=b"unused",
+                    token_expires_at=datetime.now(UTC),
+                    scopes="",
+                ),
+                BackgroundJob(
+                    id=job_id,
+                    owner_id=owner_id,
+                    kind="gallery.google_drive_import",
+                    status="queued",
+                    input_json={
+                        "connection_id": str(connection_id),
+                        "folder_id": "large-folder",
+                        "gallery_id": str(gallery_id),
+                    },
+                ),
+                original,
+                extra,
+            ]
+        )
+        await session.flush()
+        session.add_all(
+            GalleryItem(gallery_id=gallery_id, media_asset_id=original.id, position=position)
+            for position in range(500)
+        )
+        await session.commit()
+
+    async def access_token(_connection: GoogleDriveConnection) -> str:
+        return "test-token"
+
+    async def list_images(
+        _access_token: str, _folder_id: str, *, max_bytes: int
+    ) -> tuple[list[DriveFile], list[DriveFile]]:
+        return [photo], []
+
+    async def download(_access_token: str, _file_id: str, *, max_bytes: int) -> bytes:
+        return b"new"
+
+    monkeypatch.setattr(tasks, "SessionFactory", session_factory)
+    monkeypatch.setattr(tasks, "s3_client", lambda: None)
+    monkeypatch.setattr(tasks.drive, "ensure_access_token", access_token)
+    monkeypatch.setattr(tasks.drive, "list_importable_images", list_images)
+    monkeypatch.setattr(tasks.drive, "download_file", download)
+
+    await tasks._import_google_drive_folder(job_id)
+
+    async with session_factory() as session:
+        job = await session.get(BackgroundJob, job_id)
+        added_item = await session.scalar(
+            select(GalleryItem).where(
+                GalleryItem.gallery_id == gallery_id, GalleryItem.position == 500
+            )
+        )
+        assert job is not None
+        assert job.status == "completed"
+        assert job.result_json["skipped_capacity"] == 0
+        assert job.result_json["attached"] == 1
+        assert added_item is not None
+        assert added_item.media_asset_id == extra.id

@@ -32,6 +32,7 @@ from utag_api.models import (
     User,
 )
 from utag_api.observability import configure_logging, get_logger
+from utag_api.schemas.domain import MAX_GALLERY_IMAGES
 from utag_api.security import decrypt_text
 from utag_api.services import google_drive as drive
 from utag_api.services.delivery import load_email_settings, send_smtp_message
@@ -680,7 +681,7 @@ async def _import_google_drive_folder(job_id: UUID) -> None:
         )
         existing_media_ids = {item.media_asset_id for item in existing_items}
         next_position = (existing_items[-1].position + 1) if existing_items else 0
-        capacity = max(0, 500 - len(existing_items))
+        capacity = max(0, MAX_GALLERY_IMAGES - len(existing_items))
         skipped_capacity = max(0, len(importable) - capacity)
         importable = importable[:capacity]
 

@@ -912,14 +912,19 @@ class OrganizationUnitCreate(ApiModel):
     is_active: bool = True
 
 
+MAX_GALLERY_IMAGES = 1_000
+
+
 class GalleryCreate(ApiModel):
     title: str = Field(min_length=2, max_length=300)
     description: str = Field(default="", max_length=5_000)
     status: Literal["draft", "review", "published", "archived"] = "draft"
-    media_asset_ids: list[UUID] = Field(default_factory=list, max_length=500)
+    media_asset_ids: list[UUID] = Field(default_factory=list, max_length=MAX_GALLERY_IMAGES)
     # Asset IDs visitors may not download from the public gallery. All other
     # selected images remain downloadable. Defaults to fully open downloads.
-    blocked_download_media_ids: list[UUID] = Field(default_factory=list, max_length=500)
+    blocked_download_media_ids: list[UUID] = Field(
+        default_factory=list, max_length=MAX_GALLERY_IMAGES
+    )
     external_album_url: HttpUrl | None = None
 
     @model_validator(mode="after")
