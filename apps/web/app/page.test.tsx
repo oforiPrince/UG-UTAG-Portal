@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { publicApi } from "@/lib/api";
@@ -23,6 +23,7 @@ const emptyHome = {
   featured_articles: [],
   upcoming_events: [],
   leadership: [],
+  gallery_highlights: [],
 };
 
 const populatedHome = {
@@ -74,23 +75,22 @@ const populatedHome = {
       department_name: null,
     },
   ],
+  gallery_highlights: [
+    "member-forum",
+    "congress",
+    "get-together",
+    "member-forum",
+    "congress",
+  ].map((slug, index) => ({
+    media_id: `image-${index + 1}`,
+    gallery_slug: slug,
+    gallery_title: `${slug} album`,
+    alt_text: index === 0 ? "Members at the forum" : null,
+    preview_width: 480,
+    preview_height: index === 0 ? 700 : 320,
+    large_preview_width: index === 0 ? 960 : null,
+  })),
 };
-
-const populatedGalleries = [
-  {
-    id: "gallery-1",
-    slug: "member-forum",
-    title: "Member forum gallery",
-    images: [
-      {
-        id: "image-1",
-        url: "/api/v1/public/media/image-1",
-        alt_text: "Members at the forum",
-        caption: "Forum photographs",
-      },
-    ],
-  },
-];
 
 afterEach(() => {
   cleanup();
@@ -99,9 +99,7 @@ afterEach(() => {
 
 describe("homepage data sections", () => {
   it("omits every data-backed section when it has no items", async () => {
-    vi.mocked(publicApi)
-      .mockResolvedValueOnce(emptyHome)
-      .mockResolvedValueOnce([]);
+    vi.mocked(publicApi).mockResolvedValueOnce(emptyHome);
 
     render(await Home());
 
@@ -111,7 +109,9 @@ describe("homepage data sections", () => {
       }),
     ).toBeTruthy();
     expect(screen.queryByText("Our events")).toBeNull();
-    expect(screen.queryByText("Our gallery")).toBeNull();
+    expect(
+      screen.queryByRole("region", { name: "UTAG UG in action" }),
+    ).toBeNull();
     expect(screen.queryByText("Executive officers")).toBeNull();
     expect(screen.queryByText("Our news")).toBeNull();
     expect(screen.queryByRole("link", { name: /view all events/i })).toBeNull();
@@ -122,14 +122,32 @@ describe("homepage data sections", () => {
   });
 
   it("renders each data-backed section when it has usable content", async () => {
-    vi.mocked(publicApi)
-      .mockResolvedValueOnce(populatedHome)
-      .mockResolvedValueOnce(populatedGalleries);
+    vi.mocked(publicApi).mockResolvedValueOnce(populatedHome);
 
     render(await Home());
 
     expect(screen.getByText("Our events")).toBeTruthy();
-    expect(screen.getByText("Our gallery")).toBeTruthy();
+    const gallery = within(
+      screen.getByRole("region", { name: "UTAG UG in action" }),
+    );
+    expect(gallery.getAllByRole("link", { name: /^View album:/ })).toHaveLength(
+      5,
+    );
+    expect(
+      gallery
+        .getByRole("link", { name: /Members at the forum/ })
+        .getAttribute("href"),
+    ).toBe("/gallery/member-forum");
+    expect(
+      gallery
+        .getByRole("link", { name: "View all albums" })
+        .getAttribute("href"),
+    ).toBe("/gallery");
+    expect(gallery.queryByText("member-forum album")).toBeNull();
+    expect(
+      gallery.getByAltText("Members at the forum").getAttribute("srcset"),
+    ).toContain("image-1?v=w960 960w");
+    expect(publicApi).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Executive officers")).toBeTruthy();
     expect(screen.getByText("Our news")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Member forum" })).toBeTruthy();

@@ -58,6 +58,7 @@ from utag_api.services.executives import (
     is_executive_officer_position,
 )
 from utag_api.services.features import feature_enabled
+from utag_api.services.gallery_highlights import gallery_highlights
 from utag_api.services.query import paginate
 from utag_api.services.storage import s3_client, safe_filename
 
@@ -272,6 +273,9 @@ async def home(db: DbSession) -> dict[str, Any]:
         "featured_articles": await article_views(db, list(articles), public=True),
         "upcoming_events": [serialize_event(item, 0, False) for item in events],
         "leadership": await public_executive_views(db, leadership),
+        "gallery_highlights": (
+            await gallery_highlights(db, now) if await feature_enabled(db, "public-gallery") else []
+        ),
     }
 
 

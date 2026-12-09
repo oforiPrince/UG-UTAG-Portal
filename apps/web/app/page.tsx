@@ -19,6 +19,10 @@ import Link from "next/link";
 
 import { ExecutiveCard } from "@/components/public/executive-card";
 import {
+  HomeGalleryPreview,
+  type HomeGalleryHighlight,
+} from "@/components/public/home-gallery-preview";
+import {
   HomeHero,
   type HomeCarouselSlide,
 } from "@/components/public/home-hero";
@@ -58,17 +62,7 @@ type HomeData = {
   featured_articles: Article[];
   upcoming_events: Event[];
   leadership: PublicExecutiveProfile[];
-};
-type Gallery = {
-  id: string;
-  slug: string;
-  title: string;
-  images: {
-    id: string;
-    url: string;
-    alt_text: string | null;
-    caption: string | null;
-  }[];
+  gallery_highlights?: HomeGalleryHighlight[];
 };
 
 const fallback: HomeData = {
@@ -174,22 +168,10 @@ function SectionHeading({
 }
 
 export default async function Home() {
-  const [data, galleries] = await Promise.all([
-    publicApi<HomeData>("/api/v1/public/home", fallback, {
-      revalidate: false,
-    }),
-    publicApi<Gallery[]>("/api/v1/public/galleries", []),
-  ]);
+  const data = await publicApi<HomeData>("/api/v1/public/home", fallback, {
+    revalidate: false,
+  });
   const leadership = executiveOfficers(data.leadership);
-  const galleryHighlights = galleries
-    .flatMap((gallery) =>
-      gallery.images.map((image) => ({
-        ...image,
-        gallerySlug: gallery.slug,
-        galleryTitle: gallery.title,
-      })),
-    )
-    .slice(0, 3);
   const home = (data.settings["site.home"] ?? {}) as {
     eyebrow?: string;
     headline?: string;
@@ -339,68 +321,7 @@ export default async function Home() {
         </section>
       ) : null}
 
-      {galleryHighlights.length > 0 ? (
-        <section className="px-5 py-18 sm:px-6 lg:px-8 lg:py-24">
-          <div className="mx-auto max-w-[82rem]">
-            <SectionHeading
-              kicker="Our gallery"
-              title="UTAG UG in action"
-              copy="A visual record of engagement, leadership, and academic community life."
-            />
-            <div className="mt-10 grid gap-3 md:grid-cols-[1.25fr_.75fr]">
-              <Link
-                href={`/gallery/${galleryHighlights[0].gallerySlug}`}
-                className="group relative min-h-72 overflow-hidden rounded-md md:min-h-[26rem]"
-                aria-label={
-                  galleryHighlights[0].alt_text ??
-                  galleryHighlights[0].galleryTitle
-                }
-              >
-                <MediaCover
-                  assetId={galleryHighlights[0].id}
-                  alt={
-                    galleryHighlights[0].alt_text ??
-                    galleryHighlights[0].galleryTitle
-                  }
-                  className="absolute inset-0"
-                  variant="w960"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#0b2744]/85 via-transparent to-transparent" />
-                <div className="absolute right-0 bottom-0 left-0 p-6 text-white">
-                  <p className="text-[.68rem] font-bold tracking-widest text-gold uppercase">
-                    Moderated gallery
-                  </p>
-                  <h3 className="mt-2 text-2xl font-extrabold">
-                    {galleryHighlights[0].caption ??
-                      galleryHighlights[0].galleryTitle}
-                  </h3>
-                </div>
-              </Link>
-              <div className="grid gap-3">
-                {galleryHighlights.slice(1).map((image) => (
-                  <Link
-                    key={image.id}
-                    href={`/gallery/${image.gallerySlug}`}
-                    className="group relative min-h-48 overflow-hidden rounded-md"
-                    aria-label={image.alt_text ?? image.galleryTitle}
-                  >
-                    <MediaCover
-                      assetId={image.id}
-                      alt={image.alt_text ?? image.galleryTitle}
-                      className="absolute inset-0"
-                      variant="w480"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-[#0b2744]/80 via-transparent to-transparent" />
-                    <span className="absolute right-5 bottom-4 left-5 font-extrabold text-white">
-                      {image.caption ?? image.galleryTitle}
-                    </span>
-                  </Link>
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
-      ) : null}
+      <HomeGalleryPreview photos={data.gallery_highlights ?? []} />
 
       {leadership.length > 0 ? (
         <section className="bg-[#172f4d] px-5 py-18 text-white sm:px-6 lg:px-8 lg:py-24">
