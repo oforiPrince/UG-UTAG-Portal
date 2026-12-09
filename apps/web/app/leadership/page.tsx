@@ -55,7 +55,7 @@ export default async function LeadershipPage() {
     <PublicShell>
       <PageHero
         eyebrow="Leadership"
-        title="Leadership serving UG UTAG"
+        title="Leadership serving UTAG UG"
         intro="Meet the Executive Officers and Local Executive Council Members entrusted with representing the University of Ghana Branch of UTAG."
       />
       <section
@@ -72,7 +72,7 @@ export default async function LeadershipPage() {
           <div className="mt-4 h-1 w-14 bg-gold" />
           <p className="mt-5 text-sm leading-7 text-muted sm:text-base">
             The principal officers responsible for the branch&apos;s strategic
-            direction, administration, financial stewardship and member
+            direction, administration, financial stewardship, and member
             representation.
           </p>
         </div>

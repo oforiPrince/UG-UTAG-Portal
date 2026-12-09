@@ -3,11 +3,17 @@ import { PublicFooter } from "./public-footer";
 import { PublicHeader } from "./public-header";
 import { getPublicSite } from "@/lib/public-site";
 
-export async function PublicShell({ children }: { children: React.ReactNode }) {
+export async function PublicShell({
+  children,
+  stickyHeader,
+}: {
+  children: React.ReactNode;
+  stickyHeader?: boolean;
+}) {
   const site = await getPublicSite();
   return (
     <div className="public-site">
-      <PublicHeader contact={site.contact} features={site.features} />
+      <PublicHeader contact={site.contact} features={site.features} sticky={stickyHeader} />
       {site.unavailable ? (
         <div
           role="status"

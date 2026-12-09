@@ -9,8 +9,8 @@ from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
-from pydantic import ValidationError
-from sqlalchemy import delete, func, or_, select, update
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import Select, delete, func, or_, select, update
 
 from utag_api.database import new_id
 from utag_api.dependencies import (
@@ -23,9 +23,29 @@ from utag_api.dependencies import (
 from utag_api.errors import ApiError
 from utag_api.models import (
     AccountToken,
+    AdAdvertiser,
+    AdCampaign,
+    Announcement,
+    Article,
+    AuditEvent,
     BackgroundJob,
+    Conversation,
+    ConversationInvite,
+    ConversationMember,
+    Document,
+    DocumentFile,
+    Event,
+    EventRegistration,
+    ExecutiveAppointment,
+    GoogleDriveConnection,
+    IdempotencyRecord,
+    MediaAsset,
+    Message,
+    MessageReceipt,
+    Notification,
     OrganizationUnit,
     Permission,
+    PollElectorate,
     Role,
     Session,
     User,
@@ -45,6 +65,19 @@ from utag_api.schemas.domain import (
     PermissionOption,
 )
 from utag_api.security import encrypt_text, hash_password, new_token, normalize_email, token_digest
+from utag_api.services.csv_export import CsvFields, CsvIds, csv_safe, export_fields
+from utag_api.services.deletion import (
+    DeleteBlocker,
+    audience_reference_count,
+    block_delete_if_referenced,
+    commit_permanent_delete,
+    count_rows,
+)
+from utag_api.services.delivery import (
+    email_delivery_enabled,
+    load_email_settings,
+    require_email_delivery,
+)
 from utag_api.services.events import enqueue_task, record_change
 from utag_api.services.identity import (
     UserAccess,
@@ -57,7 +90,7 @@ from utag_api.services.organization import (
     organization_assignment_errors,
     validate_organization_assignment,
 )
-from utag_api.services.query import paginate
+from utag_api.services.query import apply_sort, paginate
 from utag_api.services.system_chat_groups import sync_system_chat_groups
 
 router = APIRouter(prefix="/members", tags=["members"])
@@ -284,12 +317,6 @@ def member_view(
     )
 
 
-def csv_safe(value: object) -> object:
-    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
-        return f"'{value}"
-    return value
-
-
 @router.get("/permission-options", response_model=list[PermissionOption])
 async def list_permission_options(
     db: DbSession,
@@ -308,20 +335,27 @@ async def list_permission_options(
     ]
 
 
-@router.get("", response_model=Page[MemberView])
-async def list_members(
-    db: DbSession,
-    principal: Annotated[Principal, Depends(require_permissions("members.view"))],
-    page: Annotated[int, Query(ge=1)] = 1,
-    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
-    q: str | None = None,
-    status: str | None = None,
-    unit_id: UUID | None = None,
-    role: str | None = None,
-) -> Page[MemberView]:
-    statement = select(User).order_by(User.surname, User.other_name)
-    if q:
-        pattern = f"%{q.strip()}%"
+class MemberListFilters(BaseModel):
+    q: str | None = None
+    status: list[Annotated[str, Field(max_length=30)]] = Field(default_factory=list, max_length=10)
+    unit_id: list[UUID] = Field(default_factory=list, max_length=50)
+    role: list[Annotated[str, Field(max_length=80)]] = Field(default_factory=list, max_length=20)
+    academic_rank: list[Annotated[str, Field(max_length=120)]] = Field(
+        default_factory=list, max_length=30
+    )
+    email_verified: bool | None = None
+    sort_by: str | None = None
+    sort_dir: str = Field(default="asc", pattern="^(asc|desc)$")
+
+
+def member_list_filters(filters: Annotated[MemberListFilters, Query()]) -> MemberListFilters:
+    return filters
+
+
+def member_list_statement(filters: MemberListFilters, principal: Principal) -> Select[tuple[User]]:
+    statement = select(User)
+    if filters.q:
+        pattern = f"%{filters.q.strip()}%"
         statement = statement.where(
             or_(
                 User.email.ilike(pattern),
@@ -330,23 +364,66 @@ async def list_members(
                 User.surname.ilike(pattern),
             )
         )
-    if status:
-        statement = statement.where(User.status == status)
-    if unit_id:
+    statuses = [status for status in filters.status if status]
+    if statuses:
+        statement = statement.where(User.status.in_(statuses))
+    ranks = [
+        rank.strip().replace("_", " ").lower() for rank in filters.academic_rank if rank.strip()
+    ]
+    if ranks:
+        statement = statement.where(
+            func.lower(func.replace(User.academic_rank, "_", " ")).in_(ranks)
+        )
+    if filters.email_verified is not None:
+        if "members.credentials" not in principal.permissions:
+            raise ApiError(
+                403,
+                "permission_denied",
+                "You do not have permission to perform this action",
+                details={"missing": ["members.credentials"]},
+            )
+        statement = statement.where(User.email_verified.is_(filters.email_verified))
+    if filters.unit_id:
         statement = statement.where(
             or_(
-                User.school_id == unit_id,
-                User.college_id == unit_id,
-                User.department_id == unit_id,
+                User.school_id.in_(filters.unit_id),
+                User.college_id.in_(filters.unit_id),
+                User.department_id.in_(filters.unit_id),
             )
         )
-    if role:
-        statement = (
-            statement.join(UserRole, UserRole.user_id == User.id)
+    roles = [role for role in filters.role if role]
+    if roles:
+        statement = statement.where(
+            select(UserRole.id)
             .join(Role, Role.id == UserRole.role_id)
-            .where(Role.key == role)
+            .where(UserRole.user_id == User.id, Role.key.in_(roles))
+            .exists()
         )
-    result = await paginate(db, statement, page=page, page_size=page_size)
+    return apply_sort(
+        statement,
+        sort_by=filters.sort_by,
+        sort_dir=filters.sort_dir,
+        allowed={
+            "full_name": User.surname,
+            "email": User.email,
+            "academic_rank": User.academic_rank,
+            "status": User.status,
+        },
+        default=(User.surname.asc(), User.other_name.asc()),
+    )
+
+
+@router.get("", response_model=Page[MemberView])
+async def list_members(
+    db: DbSession,
+    principal: Annotated[Principal, Depends(require_permissions("members.view"))],
+    filters: Annotated[MemberListFilters, Depends(member_list_filters)],
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> Page[MemberView]:
+    result = await paginate(
+        db, member_list_statement(filters, principal), page=page, page_size=page_size
+    )
     access = await load_user_access_map(db, [item.id for item in result.items])
     organization_names = await organization_name_map(db, result.items)
     return Page[MemberView](
@@ -401,14 +478,28 @@ async def create_member(
             "role_assignment_denied",
             "You do not have permission to assign privileged roles",
         )
+    email_on = email_delivery_enabled(await load_email_settings(db))
+    send_invitation = bool(payload.send_invitation) and email_on
+    staff_id = (payload.staff_id or "").strip() or None
+    if not email_on:
+        if not staff_id:
+            raise ApiError(
+                422,
+                "staff_id_required",
+                "Staff ID is required and becomes the temporary password "
+                "until email delivery is configured",
+            )
+        initial_password = staff_id
+    else:
+        initial_password = new_token()
     user = User(
         id=new_id(),
         email=email,
-        staff_id=payload.staff_id,
-        password_hash=hash_password(new_token()),
+        staff_id=staff_id,
+        password_hash=hash_password(initial_password),
         must_change_password=True,
         email_verified=False,
-        status="invited" if payload.send_invitation else "active",
+        status="invited" if send_invitation else "active",
         title=payload.title,
         other_name=payload.other_name,
         surname=payload.surname,
@@ -433,7 +524,7 @@ async def create_member(
             )
         )
     invitation_token: str | None = None
-    if payload.send_invitation:
+    if send_invitation:
         invitation_token = new_token()
         db.add(
             AccountToken(
@@ -857,9 +948,25 @@ async def update_member(
         raise ApiError(
             409,
             "member_lifecycle_action_required",
-            "Use the deactivate, reactivate, or archive action to change account status",
+            "Use the deactivate or reactivate action to change account status",
         )
     changes = payload.model_dump(exclude_unset=True, exclude={"roles", "status"})
+    email_changed = False
+    if "email" in changes:
+        if payload.email is None:
+            raise ApiError(422, "email_required", "Enter a valid member email")
+        email = normalize_email(str(payload.email))
+        if email != user.email:
+            existing_user_id = await db.scalar(
+                select(User.id).where(
+                    func.lower(User.email) == email,
+                    User.id != user.id,
+                )
+            )
+            if existing_user_id is not None:
+                raise ApiError(409, "email_exists", "A member already uses this email")
+            changes["email"] = email
+            email_changed = True
     await validate_organization_assignment(
         db,
         school_id=changes.get("school_id", user.school_id),
@@ -871,6 +978,11 @@ async def update_member(
         await require_public_profile_image(db, profile_media_id)
     for key, value in changes.items():
         setattr(user, key, value)
+    if email_changed:
+        now = datetime.now(UTC)
+        user.email_verified = False
+        await revoke_member_sessions(db, user.id, now)
+        await invalidate_member_access_tokens(db, user.id, now)
     if payload.roles is not None:
         if "members.roles" not in principal.permissions:
             raise ApiError(
@@ -928,6 +1040,7 @@ async def send_access_link(
     db: DbSession,
     principal: Annotated[Principal, Depends(require_mutation_permissions("members.credentials"))],
 ) -> MessageResponse:
+    require_email_delivery(await load_email_settings(db))
     user = await db.get(User, user_id)
     if user is None or user.status == "archived":
         raise ApiError(404, "member_not_found", "Member not found")
@@ -992,28 +1105,63 @@ async def force_password_reset(
             "Use your profile to change your own password",
         )
     user = await db.get(User, user_id)
-    if user is None or user.status != "active" or not user.email_verified:
+    if user is None or user.status != "active":
         raise ApiError(
             409,
             "member_not_active",
-            "Use an access invitation until the member has activated their account",
+            "Only active members can have their password reset",
         )
     await ensure_privileged_target_permission(db, principal, user.id)
     now = datetime.now(UTC)
     await revoke_member_sessions(db, user.id, now)
     await invalidate_member_access_tokens(db, user.id, now)
-    user.password_hash = hash_password(new_token())
-    user.must_change_password = True
-    raw_token = new_token()
-    db.add(
-        AccountToken(
-            user_id=user.id,
-            kind="password_reset",
-            token_hash=token_digest(raw_token),
-            created_at=now,
-            expires_at=now + timedelta(minutes=30),
+    email_on = email_delivery_enabled(await load_email_settings(db))
+    if email_on:
+        user.password_hash = hash_password(new_token())
+        user.must_change_password = True
+        raw_token = new_token()
+        db.add(
+            AccountToken(
+                user_id=user.id,
+                kind="password_reset",
+                token_hash=token_digest(raw_token),
+                created_at=now,
+                expires_at=now + timedelta(minutes=30),
+            )
         )
-    )
+        record_change(
+            db,
+            context=event_context(request, principal),
+            action="member.password_reset.required",
+            resource_type="user",
+            resource_id=user.id,
+            topic=f"user:{user.id}",
+            payload={"user_id": str(user.id), "delivery": "email"},
+            reason="Administrator required a password reset",
+        )
+        encrypted_token = encrypt_text(raw_token)
+        if encrypted_token is None:
+            raise RuntimeError("Password reset token encryption failed")
+        enqueue_task(
+            db,
+            task_name="utag.email.password_reset",
+            aggregate_type="user",
+            aggregate_id=user.id,
+            args=[str(user.id), encrypted_token.decode()],
+            queue="communications",
+        )
+        await db.commit()
+        return MessageResponse(message="Password reset link sent and existing sessions revoked")
+
+    staff_id = (user.staff_id or "").strip()
+    if not staff_id:
+        raise ApiError(
+            422,
+            "staff_id_required",
+            "This member needs a staff ID before password can be reset without email delivery",
+        )
+    user.password_hash = hash_password(staff_id)
+    user.must_change_password = True
     record_change(
         db,
         context=event_context(request, principal),
@@ -1021,22 +1169,13 @@ async def force_password_reset(
         resource_type="user",
         resource_id=user.id,
         topic=f"user:{user.id}",
-        payload={"user_id": str(user.id)},
-        reason="Administrator required a password reset",
-    )
-    encrypted_token = encrypt_text(raw_token)
-    if encrypted_token is None:
-        raise RuntimeError("Password reset token encryption failed")
-    enqueue_task(
-        db,
-        task_name="utag.email.password_reset",
-        aggregate_type="user",
-        aggregate_id=user.id,
-        args=[str(user.id), encrypted_token.decode()],
-        queue="communications",
+        payload={"user_id": str(user.id), "delivery": "staff_id"},
+        reason="Administrator reset password to staff ID while email delivery is unavailable",
     )
     await db.commit()
-    return MessageResponse(message="Password reset link sent and existing sessions revoked")
+    return MessageResponse(
+        message="Password reset to the member's staff ID. They must change it on next sign-in"
+    )
 
 
 @router.post("/{user_id:uuid}/deactivate", response_model=MessageResponse)
@@ -1200,46 +1339,192 @@ async def archive_member(
     return MessageResponse(message="Member archived")
 
 
+@router.delete("/{user_id:uuid}/permanent", response_model=MessageResponse)
+async def delete_member_permanently(
+    user_id: UUID,
+    request: Request,
+    db: DbSession,
+    principal: Annotated[
+        Principal,
+        Depends(require_mutation_permissions("records.delete", "members.lifecycle")),
+    ],
+) -> MessageResponse:
+    if user_id == principal.user.id:
+        raise ApiError(409, "self_delete_denied", "You cannot delete your own account")
+    user = await db.get(User, user_id, with_for_update=True)
+    if user is None:
+        raise ApiError(404, "member_not_found", "Member not found")
+    await ensure_privileged_target_permission(db, principal, user.id)
+    await protect_administrator_removal(db, target=user, principal=principal)
+
+    announcement_audiences = list((await db.scalars(select(Announcement.audiences))).all())
+    document_audiences = list((await db.scalars(select(Document.audiences))).all())
+    blockers = [
+        DeleteBlocker(
+            "published poll electorate",
+            await count_rows(db, PollElectorate, PollElectorate.user_id == user.id),
+        ),
+        DeleteBlocker(
+            "executive appointment",
+            await count_rows(db, ExecutiveAppointment, ExecutiveAppointment.user_id == user.id),
+        ),
+        DeleteBlocker(
+            "sent chat message",
+            await count_rows(db, Message, Message.sender_id == user.id),
+        ),
+        DeleteBlocker(
+            "authored article",
+            await count_rows(db, Article, Article.author_id == user.id),
+        ),
+        DeleteBlocker(
+            "created announcement",
+            await count_rows(db, Announcement, Announcement.created_by_id == user.id),
+        ),
+        DeleteBlocker(
+            "created event",
+            await count_rows(db, Event, Event.created_by_id == user.id),
+        ),
+        DeleteBlocker(
+            "uploaded document",
+            await count_rows(db, Document, Document.uploaded_by_id == user.id),
+        ),
+        DeleteBlocker(
+            "uploaded document file",
+            await count_rows(db, DocumentFile, DocumentFile.uploaded_by_id == user.id),
+        ),
+        DeleteBlocker(
+            "owned media asset",
+            await count_rows(db, MediaAsset, MediaAsset.owner_id == user.id),
+        ),
+        DeleteBlocker(
+            "created advertising campaign",
+            await count_rows(db, AdCampaign, AdCampaign.created_by_id == user.id),
+        ),
+        DeleteBlocker(
+            "linked advertiser client",
+            await count_rows(db, AdAdvertiser, AdAdvertiser.member_user_id == user.id),
+        ),
+        DeleteBlocker(
+            "created conversation",
+            await count_rows(db, Conversation, Conversation.created_by_id == user.id),
+        ),
+        DeleteBlocker(
+            "created conversation invitation",
+            await count_rows(db, ConversationInvite, ConversationInvite.created_by_id == user.id),
+        ),
+        DeleteBlocker(
+            "assigned role on another account",
+            await count_rows(
+                db,
+                UserRole,
+                UserRole.assigned_by_id == user.id,
+                UserRole.user_id != user.id,
+            ),
+        ),
+        DeleteBlocker(
+            "permission granted to another account",
+            await count_rows(
+                db,
+                UserPermissionGrant,
+                UserPermissionGrant.granted_by_id == user.id,
+                UserPermissionGrant.user_id != user.id,
+            ),
+        ),
+        DeleteBlocker(
+            "background job",
+            await count_rows(db, BackgroundJob, BackgroundJob.owner_id == user.id),
+        ),
+        DeleteBlocker(
+            "announcement audience",
+            audience_reference_count(announcement_audiences, user.id, audience_type="user"),
+        ),
+        DeleteBlocker(
+            "document audience",
+            audience_reference_count(document_audiences, user.id, audience_type="user"),
+        ),
+    ]
+    block_delete_if_referenced(
+        "member",
+        blockers,
+        guidance=(
+            "Reassign or remove these linked records first. Use Deactivate when the "
+            "account and its history must be retained"
+        ),
+    )
+
+    # These rows belong only to the account and can be removed without deleting
+    # content or activity owned by anyone else.
+    for model, column in (
+        (AccountToken, AccountToken.user_id),
+        (Session, Session.user_id),
+        (UserPermissionGrant, UserPermissionGrant.user_id),
+        (UserRole, UserRole.user_id),
+        (Notification, Notification.user_id),
+        (EventRegistration, EventRegistration.user_id),
+        (ConversationMember, ConversationMember.user_id),
+        (MessageReceipt, MessageReceipt.user_id),
+        (IdempotencyRecord, IdempotencyRecord.user_id),
+        (GoogleDriveConnection, GoogleDriveConnection.user_id),
+    ):
+        await db.execute(delete(model).where(column == user.id))
+    # Audit evidence is retained, but the deleted actor is anonymized.
+    await db.execute(update(AuditEvent).where(AuditEvent.actor_id == user.id).values(actor_id=None))
+    record_change(
+        db,
+        context=event_context(request, principal),
+        action="member.deleted",
+        resource_type="user",
+        resource_id=user.id,
+        topic="members",
+        payload={"user_id": str(user.id)},
+        reason="Administrator permanently deleted an unreferenced member account",
+    )
+    await db.delete(user)
+    await commit_permanent_delete(db, "member")
+    return MessageResponse(message="Member deleted permanently")
+
+
 @router.get("/exports/csv")
 async def export_members(
     db: DbSession,
     principal: Annotated[Principal, Depends(require_permissions("members.export"))],
+    filters: Annotated[MemberListFilters, Depends(member_list_filters)],
+    fields: CsvFields = None,
+    ids: CsvIds = None,
 ) -> StreamingResponse:
-    members = (await db.scalars(select(User).order_by(User.surname, User.other_name))).all()
-    access = await load_user_access_map(db, [item.id for item in members])
+    columns = export_fields(
+        fields,
+        (
+            "staff_id", "title", "other_name", "surname", "email", "phone_number",
+            "academic_rank", "status", "roles",
+        ),
+    )
+    statement = member_list_statement(filters, principal)
+    if ids is not None:
+        statement = statement.where(User.id.in_(ids))
+    members = (await db.scalars(statement)).all()
+    access = (
+        await load_user_access_map(db, [item.id for item in members]) if "roles" in columns else {}
+    )
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(
-        [
-            "staff_id",
-            "title",
-            "other_name",
-            "surname",
-            "email",
-            "phone_number",
-            "academic_rank",
-            "status",
-            "roles",
-        ]
-    )
+    writer.writerow(columns)
     for member in members:
         writer.writerow(
-            [
-                csv_safe(member.staff_id),
-                csv_safe(member.title),
-                csv_safe(member.other_name),
-                csv_safe(member.surname),
-                csv_safe(member.email),
-                csv_safe(member.phone_number),
-                csv_safe(member.academic_rank),
-                member.status,
-                csv_safe(",".join(sorted(access[member.id].roles))),
-            ]
+            csv_safe(
+                ",".join(sorted(access[member.id].roles))
+                if field == "roles"
+                else getattr(member, field)
+            )
+            for field in columns
         )
     return StreamingResponse(
         iter([output.getvalue()]),
         media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=ug-utag-members.csv"},
+        headers={
+            "Content-Disposition": "attachment; filename=ug-utag-members.csv",
+            "Cache-Control": "private, no-store",
+        },
     )
 
 

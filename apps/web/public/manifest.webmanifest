@@ -1,6 +1,6 @@
 {
-  "name": "UG UTAG Portal",
-  "short_name": "UG UTAG",
+  "name": "UTAG UG Portal",
+  "short_name": "UTAG UG",
   "description": "Member portal for the University of Ghana UTAG branch",
   "start_url": "/dashboard",
   "display": "standalone",

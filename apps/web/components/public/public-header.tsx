@@ -37,9 +37,11 @@ const leadershipLinks = [
 export function PublicHeader({
   contact,
   features,
+  sticky = true,
 }: {
   contact: PublicContact;
   features: PublicFeatures;
+  sticky?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [leadershipOpen, setLeadershipOpen] = useState(false);
@@ -55,7 +57,12 @@ export function PublicHeader({
   }
 
   return (
-    <header className="sticky top-0 z-50 bg-white shadow-[0_2px_14px_rgb(23_43_69_/_8%)]">
+    <header
+      className={cn(
+        "z-50 bg-white shadow-[0_2px_14px_rgb(23_43_69_/_8%)]",
+        sticky ? "sticky top-0" : "relative",
+      )}
+    >
       <div className="hidden bg-[#172f4d] text-white sm:block">
         <div className="mx-auto flex min-h-9 max-w-[82rem] items-center justify-between px-6 text-[.69rem] lg:px-8">
           <div className="flex items-center gap-5 text-white/78">
@@ -81,7 +88,7 @@ export function PublicHeader({
       </div>
 
       <div className="mx-auto flex h-[4.75rem] w-full min-w-0 max-w-[82rem] items-center justify-between gap-3 px-4 sm:h-[5.25rem] sm:px-6 lg:px-8">
-        <Logo />
+        <Logo surface="light" />
         <nav
           className="hidden items-center gap-0.5 xl:flex"
           aria-label="Main navigation"

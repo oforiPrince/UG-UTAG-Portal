@@ -1,30 +1,29 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import {
-  ChevronDown,
-  Command,
-  LogOut,
-  Menu,
-  Moon,
-  Search,
-  Sun,
-  X,
-} from "lucide-react";
-import { useTheme } from "next-themes";
-import Image from "next/image";
+import { ChevronRight, LogOut, Menu, Search, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { Logo } from "@/components/logo";
+import { AccountMenu } from "@/components/dashboard/account-menu";
+import { ActivePollPrompt } from "@/components/dashboard/active-poll-prompt";
+import { DashboardOverlay } from "@/components/dashboard/dashboard-overlay";
+import { DashboardLoading } from "@/components/dashboard/dashboard-status";
 import { NotificationBell } from "@/components/dashboard/notification-bell";
+import { ThemePicker } from "@/components/dashboard/theme-picker";
 import { useRealtime } from "@/components/realtime-provider";
 import { Button } from "@/components/ui/button";
-import { api } from "@/lib/api";
-import { navigation } from "@/lib/navigation";
-import { cn, initials } from "@/lib/utils";
+import { api, PortalApiError } from "@/lib/api";
+import {
+  canAccessDashboardSection,
+  isNavigationHrefActive,
+  navigation,
+  navigationItemForPath,
+} from "@/lib/navigation";
+import { cn, humanize, initials } from "@/lib/utils";
 
 type User = {
   id: string;
@@ -37,34 +36,30 @@ type User = {
   permissions: string[];
 };
 
+const memberShortcuts = ["", "events", "polls", "chat", "documents", "notifications"];
+const staffShortcuts = ["", "members", "polls", "events", "chat", "documents"];
+
 function LiveState() {
   const { state } = useRealtime();
+  const label =
+    state === "live"
+      ? "Live updates connected"
+      : state === "connecting"
+        ? "Reconnecting live updates"
+        : "Live updates offline";
   return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[.65rem] font-bold",
-        state === "live"
-          ? "border-emerald-500/20 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300"
-          : state === "connecting"
-            ? "border-gold/25 bg-gold/8 text-ink"
-            : "border-line bg-panel text-muted",
-      )}
-    >
+    <span title={label} aria-label={label} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-line bg-panel px-2.5 text-xs font-medium text-muted">
       <span
         className={cn(
           "size-1.5 rounded-full",
           state === "live"
-            ? "animate-pulse bg-emerald-500"
+            ? "bg-emerald-500"
             : state === "connecting"
-              ? "animate-pulse bg-gold"
-              : "bg-muted",
+              ? "motion-safe:animate-pulse bg-amber-500"
+              : "bg-muted/70",
         )}
       />
-      {state === "live"
-        ? "Live"
-        : state === "connecting"
-          ? "Connecting"
-          : "Offline"}
+      <span>{state === "live" ? "Live" : state === "connecting" ? "Connecting" : "Offline"}</span>
     </span>
   );
 }
@@ -72,142 +67,162 @@ function LiveState() {
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { resolvedTheme, setTheme } = useTheme();
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [commandOpen, setCommandOpen] = useState(false);
+  const [overlay, setOverlay] = useState<{
+    kind: "navigation" | "search";
+    pathname: string;
+    opener: HTMLElement | null;
+  }>();
   const [commandQuery, setCommandQuery] = useState("");
-  const commandDialogRef = useRef<HTMLDivElement>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const activeOverlay = overlay?.pathname === pathname ? overlay : undefined;
+  const closeOverlay = () => setOverlay(undefined);
+  function openOverlay(kind: "navigation" | "search", opener: HTMLElement) {
+    setCommandQuery("");
+    setOverlay({ kind, pathname, opener });
+  }
   const user = useQuery({
     queryKey: ["auth", "me"],
     queryFn: () => api<User>("/api/v1/auth/me"),
     retry: false,
   });
+  const expired =
+    user.error instanceof PortalApiError && user.error.status === 401;
+  const identity = expired ? undefined : user.data;
+  const setupPath = identity?.must_change_password
+    ? "/dashboard/profile?password=required"
+    : identity?.must_complete_executive_profile
+      ? "/dashboard/profile?executive=required"
+      : undefined;
+  const redirectingToProfile = Boolean(
+    setupPath && pathname !== "/dashboard/profile",
+  );
+
   useEffect(() => {
-    if (user.error)
-      router.replace(`/login?next=${encodeURIComponent(pathname)}`);
-  }, [user.error, router, pathname]);
-  useEffect(() => {
-    if (user.data?.must_change_password && pathname !== "/dashboard/profile") {
-      router.replace("/dashboard/profile?password=required");
-      return;
+    if (expired) {
+      const next = pathname + window.location.search;
+      router.replace(`/login?${new URLSearchParams({ next })}`);
+    } else if (setupPath && pathname !== "/dashboard/profile") {
+      router.replace(setupPath);
     }
-    if (
-      user.data?.must_complete_executive_profile &&
-      !user.data.must_change_password &&
-      pathname !== "/dashboard/profile"
-    ) {
-      router.replace("/dashboard/profile?executive=required");
-    }
-  }, [
-    pathname,
-    router,
-    user.data?.must_change_password,
-    user.data?.must_complete_executive_profile,
-  ]);
+  }, [expired, pathname, router, setupPath]);
+
   useEffect(() => {
+    if (!identity) return;
     const handler = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setCommandOpen((value) => !value);
+        const opener =
+          document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null;
+        if (activeOverlay?.kind === "navigation") return;
+        setCommandQuery("");
+        setOverlay(
+          activeOverlay ? undefined : { kind: "search", pathname, opener },
+        );
       }
     };
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const handleResize = () => {
+      if (desktop.matches && activeOverlay?.kind === "navigation") {
+        setOverlay(undefined);
+      }
+    };
+    const handleHistoryNavigation = () => setOverlay(undefined);
+    window.addEventListener("popstate", handleHistoryNavigation);
     window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, []);
-  useEffect(() => {
-    if (!commandOpen) return;
-    const previousFocus =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    const handleDialogKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setCommandOpen(false);
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const controls = Array.from(
-        commandDialogRef.current?.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ) ?? [],
-      );
-      if (!controls.length) return;
-      const first = controls[0];
-      const last = controls[controls.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last?.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first?.focus();
-      }
-    };
-    window.addEventListener("keydown", handleDialogKeyDown);
+    desktop.addEventListener("change", handleResize);
     return () => {
-      window.removeEventListener("keydown", handleDialogKeyDown);
-      previousFocus?.focus();
+      window.removeEventListener("popstate", handleHistoryNavigation);
+      window.removeEventListener("keydown", handler);
+      desktop.removeEventListener("change", handleResize);
     };
-  }, [commandOpen]);
-  const items = useMemo(
-    () =>
-      navigation.filter(
-        (item) => !user.data || user.data.permissions.includes(item.permission),
-      ),
-    [user.data],
+  }, [activeOverlay, identity, pathname]);
+
+  const items = identity
+    ? navigation.filter((item) => canAccessDashboardSection(identity.permissions, item))
+    : [];
+  const sidebarItems = items.filter(
+    (item) => !("hideFromSidebar" in item && item.hideFromSidebar),
   );
-  const groups = [...new Set(items.map((item) => item.group))];
-  const current =
-    items.find((item) => item.href === pathname) ??
-    items.find((item) => pathname.startsWith(`${item.href}/`));
+  const groups = [...new Set(sidebarItems.map((item) => item.group))];
+  const current = navigationItemForPath(items, pathname);
+  const search = commandQuery.trim().toLowerCase();
   const commandItems = items.filter((item) =>
-    item.label.toLowerCase().includes(commandQuery.toLowerCase()),
+    `${item.label} ${item.group}`.toLowerCase().includes(search),
   );
+  const hasStaffTools = identity?.permissions.some((permission) =>
+    ["members.view", "content.publish", "content.edit", "polls.manage", "settings.manage"].includes(permission),
+  );
+  const mobileItems = (hasStaffTools ? staffShortcuts : memberShortcuts)
+    .flatMap((section) => sidebarItems.filter((item) =>
+      item.href === (section ? `/dashboard/${section}` : "/dashboard"),
+    ))
+    .slice(0, 4);
+  const moreIsActive = sidebarItems.some(
+    (item) => isNavigationHrefActive(item.href, pathname) && !mobileItems.includes(item),
+  );
+
   async function logout() {
+    if (loggingOut) return;
+    setLoggingOut(true);
     try {
       await api("/api/v1/auth/logout", { method: "POST" });
       router.replace("/login");
       router.refresh();
     } catch (error) {
+      setLoggingOut(false);
       toast.error(
         error instanceof Error ? error.message : "Could not sign out",
       );
     }
   }
 
-  const sidebar = (
+  const sidebar = (mobile: boolean) => (
     <>
-      <div className="flex h-[4.75rem] items-center justify-between px-5">
-        <Logo inverse />
-        <button
-          className="text-white/60 lg:hidden"
-          onClick={() => setMobileOpen(false)}
-          aria-label="Close navigation"
-        >
-          <X className="size-5" />
-        </button>
+      <div className="flex min-h-16 items-center justify-between gap-3 border-b border-white/10 px-5">
+        <Logo surface="dark" compact />
+        {mobile && (
+          <button
+            className="grid size-10 place-items-center rounded-full text-white/75"
+            onClick={closeOverlay}
+            aria-label="Close navigation"
+            data-initial-focus
+          >
+            <X className="size-5" />
+          </button>
+        )}
       </div>
-      <nav className="scrollbar-subtle flex-1 overflow-y-auto px-3 py-4">
+      <nav
+        aria-label="Dashboard sections"
+        className="scrollbar-subtle min-h-0 flex-1 overflow-y-auto px-3 py-4"
+      >
         {groups.map((group) => (
-          <div key={group} className="mb-5">
-            <p className="px-3 pb-2 text-[.58rem] font-black tracking-[.16em] text-white/30 uppercase">
-              {group}
-            </p>
+          <div key={group} className="mb-4 last:mb-0">
+            {group && (
+              <p className="px-3 pb-2 text-[.69rem] font-semibold tracking-wide text-slate-400 uppercase">
+                {group}
+              </p>
+            )}
             <div className="grid gap-1">
-              {items
+              {sidebarItems
                 .filter((item) => item.group === group)
                 .map((item) => {
                   const Icon = item.icon;
-                  const active = item.href === pathname;
+                  const active = isNavigationHrefActive(item.href, pathname);
                   return (
                     <Link
                       key={item.href}
                       href={item.href}
-                      onClick={() => setMobileOpen(false)}
-                      className={cn(
-                        "flex min-h-10 items-center gap-3 rounded-xl px-3 text-[.78rem] font-bold text-white/55 transition hover:bg-white/7 hover:text-white",
-                        active && "bg-white/10 text-white shadow-inner",
-                      )}
+                      aria-current={
+                        active
+                          ? item.href === pathname
+                            ? "page"
+                            : "location"
+                          : undefined
+                      }
+                      onClick={mobile ? closeOverlay : undefined}
+                      className="dashboard-nav-link flex min-h-10 items-center gap-3 rounded-lg px-3 text-sm font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
                     >
                       <Icon
                         className={cn("size-[1.05rem]", active && "text-gold")}
@@ -220,188 +235,244 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           </div>
         ))}
       </nav>
-      <div className="border-t border-white/10 p-3">
+      <div className="flex min-h-[4.25rem] shrink-0 items-center gap-3 border-t border-white/10 px-4">
+        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-white/10 text-xs font-semibold text-white">
+          {initials(identity?.full_name ?? "UG")}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-semibold">{identity?.full_name}</p>
+          <p className="truncate text-xs text-slate-300">
+            {identity?.roles.map(humanize).join(" · ")}
+          </p>
+        </div>
         <button
           onClick={logout}
-          className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-xs font-bold text-white/50 hover:bg-white/7 hover:text-white"
+          disabled={loggingOut}
+          title="Sign out"
+          aria-label="Sign out"
+          className="grid size-10 shrink-0 place-items-center rounded-lg text-slate-200 hover:bg-white/10 hover:text-white"
         >
-          <LogOut className="size-4" /> Sign out
+          <LogOut aria-hidden="true" className="size-4" />
         </button>
       </div>
     </>
   );
 
-  return (
-    <div className="min-h-screen bg-paper">
-      <aside className="fixed inset-y-0 left-0 z-50 hidden w-[17rem] flex-col bg-[#091529] lg:flex">
-        {sidebar}
-      </aside>
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden">
-          <button
-            className="absolute inset-0 bg-black/45 backdrop-blur-sm"
-            onClick={() => setMobileOpen(false)}
-            aria-label="Close navigation backdrop"
-          />
-          <aside className="relative flex h-full w-[min(19rem,88vw)] flex-col bg-[#091529] shadow-2xl">
-            {sidebar}
-          </aside>
-        </div>
-      )}
-      <div className="lg:pl-[17rem]">
-        <header className="sticky top-0 z-40 flex h-[4.75rem] items-center justify-between border-b border-line bg-paper/88 px-4 backdrop-blur-xl sm:px-6 lg:px-8">
-          <div className="flex items-center gap-3">
-            <button
-              className="grid size-10 place-items-center rounded-xl border border-line bg-panel lg:hidden"
-              onClick={() => setMobileOpen(true)}
-              aria-label="Open navigation"
-            >
-              <Menu className="size-5" />
-            </button>
-            <div>
-              <p className="text-[.62rem] font-bold tracking-[.12em] text-muted uppercase">
-                Member workspace
-              </p>
-              <h1 className="mt-0.5 text-base font-black">
-                {current?.label ?? "Dashboard"}
+  if (!identity || redirectingToProfile) {
+    return (
+      <div className="dashboard-canvas min-h-screen">
+        <main id="main-content" className="dashboard-frame dashboard-main">
+          {user.isError && !expired ? (
+            <div className="workspace-folio grid justify-items-start gap-3 rounded-2xl p-6">
+              <h1 className="display-type text-2xl">
+                Dashboard could not be loaded
               </h1>
+              <p className="text-sm text-muted">
+                Check your connection and try again.
+              </p>
+              <Button
+                onClick={() => void user.refetch()}
+                disabled={user.isFetching}
+              >
+                Retry
+              </Button>
+            </div>
+          ) : (
+            <DashboardLoading
+              label={expired ? "Taking you to sign in…" : redirectingToProfile ? "Opening your profile…" : "Loading dashboard…"}
+            />
+          )}
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="dashboard-canvas min-h-screen">
+      <aside className="dashboard-sidebar fixed inset-y-0 left-0 z-50 hidden w-(--dashboard-sidebar-width) flex-col lg:flex">
+        {sidebar(false)}
+      </aside>
+      {activeOverlay?.kind === "navigation" && (
+        <DashboardOverlay
+          label="Dashboard navigation menu"
+          opener={activeOverlay.opener}
+          onClose={closeOverlay}
+          className="dashboard-sidebar fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-[min(19rem,88vw)] max-w-none p-0 shadow-2xl backdrop:bg-black/40"
+        >
+          <aside className="flex h-full flex-col">{sidebar(true)}</aside>
+        </DashboardOverlay>
+      )}
+      <div className="min-w-0 lg:pl-(--dashboard-sidebar-width)">
+        <header className="sticky top-0 z-40 border-b border-line bg-paper/95 backdrop-blur-xl">
+          <div className="dashboard-frame relative flex h-[calc(4rem-1px)] items-center justify-between">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+              <button
+                className="grid size-10 shrink-0 place-items-center rounded-lg text-ink hover:bg-panel lg:hidden"
+                onClick={(event) =>
+                  openOverlay("navigation", event.currentTarget)
+                }
+                aria-label="Open navigation"
+                aria-haspopup="dialog"
+              >
+                <Menu className="size-5" />
+              </button>
+              {current?.group && (
+                <span className="hidden items-center gap-2 text-sm text-muted lg:flex">
+                  {current.group}
+                  <ChevronRight aria-hidden="true" className="size-3" />
+                </span>
+              )}
+              <p className="truncate text-sm font-semibold tracking-tight">
+                {current?.label ?? "Dashboard"}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5">
+              <span className="hidden xl:inline-flex">
+                <LiveState />
+              </span>
+              <button
+                onClick={(event) => openOverlay("search", event.currentTarget)}
+                className="inline-flex min-h-10 min-w-10 items-center justify-center gap-2 rounded-lg text-muted transition-colors hover:bg-panel hover:text-ink lg:border lg:border-line lg:bg-panel lg:px-3"
+                aria-label="Search pages"
+                aria-haspopup="dialog"
+              >
+                <Search aria-hidden="true" className="size-4" />
+                <span className="hidden text-sm font-medium lg:inline">Search pages</span>
+                <kbd className="hidden rounded border border-line bg-paper px-1.5 py-0.5 text-[.69rem] xl:inline">⌘ / Ctrl K</kbd>
+              </button>
+              <ThemePicker />
+              <NotificationBell enabled />
+              <AccountMenu
+                key={pathname}
+                name={identity.full_name}
+                profileMediaId={identity.profile_media_id}
+                loggingOut={loggingOut}
+                onLogout={() => void logout()}
+              />
             </div>
           </div>
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <span className="hidden sm:inline-flex">
-              <LiveState />
-            </span>
-            <button
-              onClick={() => setCommandOpen(true)}
-              className="hidden min-h-10 items-center gap-3 rounded-xl border border-line bg-panel px-3 text-xs text-muted xl:flex"
-            >
-              <Search className="size-4" /> Search{" "}
-              <kbd className="rounded border border-line bg-paper px-1.5 py-0.5 text-[.58rem]">
-                ⌘K
-              </kbd>
-            </button>
-            <Button
-              size="icon"
-              variant="ghost"
-              onClick={() =>
-                setTheme(resolvedTheme === "dark" ? "light" : "dark")
-              }
-              aria-label="Toggle theme"
-            >
-              {resolvedTheme === "dark" ? (
-                <Sun className="size-4" />
-              ) : (
-                <Moon className="size-4" />
-              )}
-            </Button>
-            <NotificationBell enabled={Boolean(user.data)} />
-            <Link
-              href="/dashboard/profile"
-              className="ml-1 flex items-center gap-2 rounded-full border border-line bg-panel p-1 pr-2"
-            >
-              <span className="relative grid size-8 place-items-center overflow-hidden rounded-full bg-ink text-[.65rem] font-black text-paper">
-                {user.data?.profile_media_id ? (
-                  <Image
-                    fill
-                    unoptimized
-                    alt=""
-                    className="object-cover"
-                    sizes="32px"
-                    src={`/api/v1/media/${user.data.profile_media_id}/content`}
-                  />
-                ) : (
-                  initials(user.data?.full_name ?? "UG")
-                )}
-              </span>
-              <ChevronDown className="hidden size-3 text-muted sm:block" />
-            </Link>
-          </div>
         </header>
-        <main
-          id="main-content"
-          className="mx-auto max-w-[105rem] px-4 py-5 pb-24 sm:px-6 sm:py-7 lg:px-8 lg:pb-8"
-        >
+        <main id="main-content" className="dashboard-frame dashboard-main">
+          {user.isError && (
+            <div
+              role="status"
+              className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-paper p-3 text-sm"
+            >
+              Could not refresh your session.
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void user.refetch()}
+                disabled={user.isFetching}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
           {children}
         </main>
       </div>
-      <nav className="fixed right-3 bottom-3 left-3 z-40 grid grid-cols-5 rounded-[1.25rem] border border-white/10 bg-[#091529]/95 p-1.5 shadow-2xl backdrop-blur-xl lg:hidden">
-        {items.slice(0, 4).map((item) => {
+      <nav
+        aria-label="Dashboard navigation"
+        data-dashboard-bottom-nav
+        className="fixed inset-x-3 z-40 flex justify-between rounded-2xl border border-line bg-paper/95 p-1 shadow-[0_12px_40px_rgba(10,24,43,.2)] backdrop-blur-xl [bottom:calc(0.75rem+env(safe-area-inset-bottom))] lg:hidden"
+      >
+        {mobileItems.map((item) => {
           const Icon = item.icon;
-          const active = pathname === item.href;
+          const active = isNavigationHrefActive(item.href, pathname);
           return (
             <Link
               key={item.href}
               href={item.href}
+              aria-current={
+                active
+                  ? item.href === pathname
+                    ? "page"
+                    : "location"
+                  : undefined
+              }
               className={cn(
-                "flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-[.54rem] font-bold text-white/45",
-                active && "bg-white/10 text-white",
+                "flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-1 text-center text-[.625rem] leading-tight font-bold text-muted hover:text-ink",
+                active && "bg-ink/10 text-ink",
               )}
             >
-              <Icon className={cn("size-4", active && "text-gold")} />
-              {item.label}
+              <Icon className={cn("size-4 shrink-0", active && "text-coral")} />
+              <span className="line-clamp-2">{item.label}</span>
             </Link>
           );
         })}
         <button
-          onClick={() => setMobileOpen(true)}
-          className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-[.54rem] font-bold text-white/45"
+          onClick={(event) => openOverlay("navigation", event.currentTarget)}
+          aria-haspopup="dialog"
+          aria-current={moreIsActive ? "location" : undefined}
+          className={cn(
+            "flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[.625rem] leading-tight font-bold text-muted hover:text-ink",
+            moreIsActive && "bg-ink/10 text-ink",
+          )}
         >
-          <Menu className="size-4" />
+          <Menu className={cn("size-4", moreIsActive && "text-coral")} />
           More
         </button>
       </nav>
-      {commandOpen && (
-        <div
-          className="fixed inset-0 z-[80] flex items-start justify-center bg-black/40 px-4 pt-[12vh] backdrop-blur-sm"
-          onMouseDown={() => setCommandOpen(false)}
-          role="presentation"
+      {activeOverlay?.kind === "search" && (
+        <DashboardOverlay
+          label="Page search"
+          opener={activeOverlay.opener}
+          onClose={closeOverlay}
+          className="workspace-folio fixed inset-x-0 top-[12dvh] mx-auto mt-0 max-h-[80dvh] w-[calc(100%-2rem)] max-w-xl overflow-auto p-0 text-ink backdrop:bg-black/25"
         >
-          <div
-            ref={commandDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Workspace search"
-            onMouseDown={(event) => event.stopPropagation()}
-            className="w-full max-w-xl overflow-hidden rounded-[1.4rem] border border-line bg-panel shadow-2xl"
-          >
-            <div className="flex items-center gap-3 border-b border-line px-5">
-              <Search className="size-5 text-muted" />
-              <input
-                autoFocus
-                value={commandQuery}
-                onChange={(event) => setCommandQuery(event.target.value)}
-                placeholder="Go to a workspace…"
-                aria-label="Search workspaces"
-                className="min-h-16 w-full bg-transparent text-sm outline-none"
-              />
-              <button
-                onClick={() => setCommandOpen(false)}
-                aria-label="Close workspace search"
-                className="text-xs text-muted"
-              >
-                ESC
-              </button>
-            </div>
-            <div className="max-h-80 overflow-y-auto p-2">
-              {commandItems.map((item) => {
+          <div className="dashboard-search-field flex items-center gap-3 border-b border-line px-5">
+            <Search className="size-5 shrink-0 text-muted" />
+            <input
+              data-initial-focus
+              value={commandQuery}
+              onChange={(event) => setCommandQuery(event.target.value)}
+              placeholder="Find a page…"
+              aria-label="Search pages"
+              className="min-h-16 w-full bg-transparent text-sm outline-none"
+            />
+            <button
+              onClick={closeOverlay}
+              aria-label="Close page search"
+              className="grid size-10 shrink-0 place-items-center rounded-full text-muted hover:bg-ink/5"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+          <div className="max-h-80 overflow-y-auto p-2">
+            {commandItems.length === 0 ? (
+              <p role="status" className="px-3 py-5 text-sm text-muted">
+                No pages match your search.
+              </p>
+            ) : (
+              commandItems.map((item) => {
                 const Icon = item.icon;
                 return (
                   <Link
                     key={item.href}
                     href={item.href}
-                    onClick={() => setCommandOpen(false)}
+                    onClick={closeOverlay}
                     className="flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-bold hover:bg-ink/5"
                   >
                     <Icon className="size-4 text-coral" />
                     {item.label}
-                    <Command className="ml-auto size-3 text-muted" />
                   </Link>
                 );
-              })}
-            </div>
+              })
+            )}
           </div>
-        </div>
+        </DashboardOverlay>
       )}
+      {user.data ? (
+        <ActivePollPrompt
+          enabled={Boolean(
+            !user.data.must_change_password &&
+            !user.data.must_complete_executive_profile,
+          )}
+          pathname={pathname}
+          userId={user.data.id}
+        />
+      ) : null}
     </div>
   );
 }

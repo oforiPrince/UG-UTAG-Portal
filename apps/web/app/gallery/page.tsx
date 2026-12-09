@@ -3,9 +3,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { PageHero } from "@/components/public/page-hero";
+import { GalleryPhoto } from "@/components/public/gallery-photo";
 import { PublicEmptyState } from "@/components/public/public-empty-state";
 import { PublicShell } from "@/components/public/public-shell";
 import { publicApi } from "@/lib/api";
+import { publicMediaUrl } from "@/lib/public-media";
 
 export const metadata: Metadata = { title: "Gallery" };
 type GalleryImage = {
@@ -32,30 +34,35 @@ export default async function GalleryPage() {
     <PublicShell>
       <PageHero
         eyebrow="Gallery"
-        title="UG UTAG in pictures"
-        intro="A moderated visual record of meetings, leadership engagement, scholarly exchange and association life."
+        title="UTAG UG in pictures"
+        intro="A moderated visual record of meetings, leadership engagement, scholarly exchange, and association life."
       />
       <section className="mx-auto grid max-w-[82rem] gap-6 px-5 py-16 sm:px-6 md:grid-cols-2 lg:px-8 lg:py-22">
         {galleries.length === 0 && (
           <PublicEmptyState
             title="No public galleries yet"
-            description="Approved photographs from UG UTAG activities will appear here with captions and credits."
+            description="Approved photographs from UTAG UG activities will appear here with captions and credits."
           />
         )}
-        {galleries.map((gallery) => (
+        {galleries.map((gallery, index) => (
           <Link
             href={`/gallery/${gallery.slug}`}
             key={gallery.id}
-            className="group overflow-hidden rounded-md border border-line bg-white shadow-[0_8px_26px_rgb(23_43_69_/_8%)]"
+            className="group overflow-hidden rounded-xl border border-line bg-paper transition hover:border-coral/35 hover:shadow-md focus-visible:outline-2 focus-visible:outline-coral"
           >
             {gallery.images[0] ? (
-              <div
-                className="relative aspect-[16/9] bg-[#e9eff5] bg-cover bg-center transition duration-500 group-hover:scale-[1.015]"
-                style={{ backgroundImage: `url('${gallery.images[0].url}')` }}
-                role="img"
-                aria-label={gallery.images[0].alt_text ?? gallery.title}
-              >
-                <div className="absolute inset-0 bg-gradient-to-t from-[#0e2b49]/55 to-transparent" />
+              <div className="aspect-[16/9] overflow-hidden bg-panel">
+                <GalleryPhoto
+                  alt={gallery.images[0].alt_text ?? ""}
+                  className="size-full motion-safe:transition-transform motion-safe:duration-500 motion-safe:group-hover:scale-[1.035]"
+                  priority={index === 0}
+                  sizes="(min-width: 1320px) 610px, (min-width: 768px) 50vw, 100vw"
+                  src={
+                    publicMediaUrl(gallery.images[0].id) ??
+                    gallery.images[0].url
+                  }
+                  srcSet={`${publicMediaUrl(gallery.images[0].id, "w480")} 480w, ${publicMediaUrl(gallery.images[0].id)} 960w, ${publicMediaUrl(gallery.images[0].id, "w1600")} 1600w`}
+                />
               </div>
             ) : (
               <div className="grid aspect-[16/9] place-items-center bg-[#edf3f8]">
@@ -67,9 +74,10 @@ export default async function GalleryPage() {
                 <h2 className="text-xl font-extrabold text-[#172f4d] group-hover:text-coral">
                   {gallery.title}
                 </h2>
-                <span className="inline-flex shrink-0 items-center gap-2 rounded-full bg-[#edf3f8] px-3 py-1.5 text-[.68rem] font-extrabold text-coral">
-                  <Images className="size-3.5" />
-                  {gallery.image_count}
+                <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold text-muted">
+                  <Images aria-hidden="true" className="size-4" />
+                  {gallery.image_count}{" "}
+                  {gallery.image_count === 1 ? "photo" : "photos"}
                 </span>
               </div>
               {gallery.description ? (

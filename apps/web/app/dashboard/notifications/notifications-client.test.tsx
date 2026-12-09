@@ -1,14 +1,25 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "@/lib/api";
 
 import { NotificationsClient } from "./notifications-client";
 
-vi.mock("@/lib/api", () => ({ api: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/dashboard/notifications",
+  useRouter: () => ({ replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
+  api: vi.fn(),
+}));
 
 const mockedApi = vi.mocked(api);
+
+afterEach(cleanup);
 
 describe("notification authoring", () => {
   beforeEach(() => {
@@ -17,9 +28,6 @@ describe("notification authoring", () => {
         return { permissions: ["notifications.manage"] };
       }
       if (path.startsWith("/api/v1/notifications")) {
-        return { items: [] };
-      }
-      if (path.startsWith("/api/v1/members")) {
         return { items: [] };
       }
       throw new Error(`Unhandled test request: ${path}`);
@@ -88,10 +96,20 @@ describe("notification authoring", () => {
       </QueryClientProvider>,
     );
 
-    expect((await screen.findByText("association update")).tagName).toBe(
-      "STRONG",
-    );
+    const row = await screen.findByRole("button", { name: /Member update/ });
+    expect(row.textContent).toContain("Please read the association update.");
+    expect(row.querySelector("strong")).toBeNull();
+    fireEvent.click(row);
+    const details = within(await screen.findByRole("region", { name: "Notification details" }));
+    expect(details.getByText("association update").tagName).toBe("STRONG");
     expect(container.textContent).not.toContain("<strong>");
-    expect(screen.getByText(/Official announcement/)).toBeTruthy();
+    expect(details.getByText(/Official announcement/)).toBeTruthy();
+    expect(screen.queryByText("Personal inbox")).toBeNull();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Notifications" }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(/Your personal inbox for official announcements/i),
+    ).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request
@@ -16,14 +16,20 @@ from utag_api.dependencies import (
     require_permissions,
 )
 from utag_api.errors import ApiError
-from utag_api.models import Event, EventAttachment, EventRegistration, MediaAsset
+from utag_api.models import Event, EventAttachment, EventRegistration, MediaAsset, Notification
 from utag_api.schemas.common import MessageResponse, Page
-from utag_api.schemas.domain import EventCreate, EventView
+from utag_api.schemas.domain import EventCreate, EventDetailView, EventView
 from utag_api.security import decrypt_text, encrypt_text
 from utag_api.services.content import sanitize_html
+from utag_api.services.deletion import (
+    DeleteBlocker,
+    block_delete_if_referenced,
+    commit_permanent_delete,
+    count_rows,
+)
 from utag_api.services.events import record_change
 from utag_api.services.moderation import ensure_publish_permission
-from utag_api.services.query import paginate, unique_slug
+from utag_api.services.query import apply_sort, paginate, unique_slug
 
 router = APIRouter(prefix="/events", tags=["events"])
 
@@ -145,18 +151,44 @@ async def list_events(
     page_size: Annotated[int, Query(ge=1, le=100)] = 25,
     status: str | None = None,
     publication_status: str | None = None,
+    period: Literal["all", "upcoming", "past"] = "all",
     q: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: Annotated[str, Query(pattern="^(asc|desc)$")] = "asc",
 ) -> Page[EventView]:
-    statement = select(Event).order_by(Event.start_date.desc(), Event.start_time.desc())
+    statement = select(Event)
     if "events.manage" not in principal.permissions:
         statement = statement.where(Event.publication_status == "published")
     if status:
         statement = statement.where(Event.status == status)
     if publication_status:
         statement = statement.where(Event.publication_status == publication_status)
+    if period != "all":
+        today = datetime.now(UTC).date()
+        last_date = func.coalesce(Event.end_date, Event.start_date)
+        statement = statement.where(
+            last_date >= today if period == "upcoming" else last_date < today
+        )
     if q and q.strip():
         pattern = f"%{q.strip()}%"
         statement = statement.where(or_(Event.title.ilike(pattern), Event.venue.ilike(pattern)))
+    statement = apply_sort(
+        statement,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        allowed={
+            "title": Event.title,
+            "start_date": Event.start_date,
+            "event_type": Event.event_type,
+            "status": Event.status,
+            "publication_status": Event.publication_status,
+        },
+        default=(
+            (Event.start_date.asc(), Event.start_time.asc().nulls_last(), Event.id)
+            if period == "upcoming"
+            else (Event.start_date.desc(), Event.start_time.desc(), Event.id)
+        ),
+    )
     result = await paginate(db, statement, page=page, page_size=page_size)
     counts, registered = await event_counts(
         db, [item.id for item in result.items], principal.user.id
@@ -181,22 +213,28 @@ async def list_events(
     )
 
 
-@router.get("/{event_id}", response_model=EventView)
-async def get_event(event_id: UUID, db: DbSession, principal: CurrentPrincipal) -> EventView:
+@router.get("/{event_id}", response_model=EventDetailView)
+async def get_event(event_id: UUID, db: DbSession, principal: CurrentPrincipal) -> EventDetailView:
     item = await db.get(Event, event_id)
-    if item is None or (
-        item.publication_status != "published" and "events.manage" not in principal.permissions
-    ):
+    can_manage = "events.manage" in principal.permissions
+    if item is None or (item.publication_status != "published" and not can_manage):
         raise ApiError(404, "event_not_found", "Event not found")
     counts, registered = await event_counts(db, [item.id], principal.user.id)
     media_names = await event_media_names(db, [item])
     attachments = await event_attachment_map(db, [item.id])
-    return serialize_event(
+    view = serialize_event(
         item,
         counts.get(item.id, 0),
         item.id in registered,
         (media_names.get(item.featured_media_id) if item.featured_media_id else None),
         attachments.get(item.id, []),
+    )
+    show_access_status = can_manage and item.is_online
+    return EventDetailView(
+        **view.model_dump(),
+        expected_participants=item.expected_participants if can_manage else None,
+        online_link_configured=bool(item.online_link_encrypted) if show_access_status else None,
+        access_code_configured=bool(item.access_code_encrypted) if show_access_status else None,
     )
 
 
@@ -374,6 +412,53 @@ async def archive_event(
     )
     await db.commit()
     return MessageResponse(message="Event archived")
+
+
+@router.delete("/{event_id}/permanent", response_model=MessageResponse)
+async def delete_event_permanently(
+    event_id: UUID,
+    request: Request,
+    db: DbSession,
+    principal: Annotated[
+        Principal,
+        Depends(require_mutation_permissions("records.delete", "events.manage")),
+    ],
+) -> MessageResponse:
+    item = await db.get(Event, event_id, with_for_update=True)
+    if item is None:
+        raise ApiError(404, "event_not_found", "Event not found")
+    registrations = await count_rows(
+        db,
+        EventRegistration,
+        EventRegistration.event_id == item.id,
+    )
+    notifications = await count_rows(
+        db,
+        Notification,
+        Notification.resource_type == "event",
+        Notification.resource_id == item.id,
+    )
+    block_delete_if_referenced(
+        "event",
+        [
+            DeleteBlocker("registration record", registrations),
+            DeleteBlocker("member notification", notifications),
+        ],
+        guidance=("Events with participant or communication history must be archived instead"),
+    )
+    await db.execute(delete(EventAttachment).where(EventAttachment.event_id == item.id))
+    record_change(
+        db,
+        context=event_context(request, principal),
+        action="event.deleted",
+        resource_type="event",
+        resource_id=item.id,
+        topic="events",
+        payload={"event_id": str(item.id), "slug": item.slug},
+    )
+    await db.delete(item)
+    await commit_permanent_delete(db, "event")
+    return MessageResponse(message="Event deleted permanently")
 
 
 @router.post("/{event_id}/registration", response_model=MessageResponse)

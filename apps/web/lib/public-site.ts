@@ -1,4 +1,7 @@
+import { connection } from "next/server";
+
 import { publicApiResult } from "@/lib/api";
+import { formatUtagName } from "@/lib/branding";
 
 export type PublicContact = {
   email: string;
@@ -13,7 +16,6 @@ export type PublicFooterSettings = {
 };
 
 export type PublicFeatures = {
-  "association-pulse": boolean;
   "public-resources": boolean;
   "public-gallery": boolean;
 };
@@ -22,17 +24,19 @@ const defaultContact: PublicContact = {
   email: "utagoffice@ug.edu.gh",
   phone: "+233 (0) 24 427 7275",
   address: "University of Ghana, Legon, Accra",
-  office_hours: "Monday–Friday, 9:00 AM–6:00 PM",
+  office_hours: "Monday–Friday, 9:00 AM–5:00 PM",
 };
 
 const defaultFooter: PublicFooterSettings = {
   copyright_name: "University of Ghana Branch of UTAG",
   membership_note:
-    "Representing teaching and research staff while advancing academic excellence, professional welfare and service to the University community.",
+    "UTAG UG represents teaching and research staff at the University of Ghana and advocates for academic freedom and better conditions of service.",
 };
 
+const legacyFooterNote =
+  "Internal resources are available through the secure member portal.";
+
 const defaultFeatures: PublicFeatures = {
-  "association-pulse": true,
   "public-resources": true,
   "public-gallery": true,
 };
@@ -51,6 +55,8 @@ export function phoneHref(phone: string) {
 }
 
 export async function getPublicSite() {
+  // The internal API is available to the running web service.
+  await connection();
   const [settingsResult, featuresResult] = await Promise.all([
     publicApiResult<Record<string, Record<string, unknown>>>(
       "/api/v1/public/settings",
@@ -60,6 +66,7 @@ export async function getPublicSite() {
   ]);
   const contact = settingsResult.data["site.contact"] ?? {};
   const footer = settingsResult.data["site.footer"] ?? {};
+  const footerDescription = stringSetting(footer, "membership_note", defaultFooter.membership_note);
   return {
     contact: {
       email: stringSetting(contact, "email", defaultContact.email),
@@ -72,16 +79,13 @@ export async function getPublicSite() {
       ),
     },
     footer: {
-      copyright_name: stringSetting(
-        footer,
-        "copyright_name",
-        defaultFooter.copyright_name,
+      copyright_name: formatUtagName(
+        stringSetting(footer, "copyright_name", defaultFooter.copyright_name),
       ),
-      membership_note: stringSetting(
-        footer,
-        "membership_note",
-        defaultFooter.membership_note,
-      ),
+      membership_note:
+        footerDescription === legacyFooterNote
+          ? defaultFooter.membership_note
+          : formatUtagName(footerDescription),
     },
     features: { ...defaultFeatures, ...featuresResult.data },
     unavailable: settingsResult.unavailable || featuresResult.unavailable,

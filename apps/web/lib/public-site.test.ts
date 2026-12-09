@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { publicApiResult } from "./api";
 import { getPublicSite, phoneHref } from "./public-site";
 
+vi.mock("next/server", () => ({ connection: async () => {} }));
 vi.mock("./api", () => ({ publicApiResult: vi.fn() }));
 
 afterEach(() => {
@@ -28,7 +29,6 @@ describe("public site contact settings", () => {
       })
       .mockResolvedValueOnce({
         data: {
-          "association-pulse": true,
           "public-resources": true,
           "public-gallery": true,
         },
@@ -54,7 +54,6 @@ describe("public site contact settings", () => {
       })
       .mockResolvedValueOnce({
         data: {
-          "association-pulse": true,
           "public-resources": true,
           "public-gallery": true,
         },
@@ -65,5 +64,34 @@ describe("public site contact settings", () => {
 
     expect(site.contact.email).toBe("secretariat@example.edu.gh");
     expect(site.contact.phone).toBe("+233 20 000 0000");
+  });
+});
+
+describe("public footer description", () => {
+  it.each([
+    {
+      saved: "Internal resources are available through the secure member portal.",
+      expected:
+        "UTAG UG represents teaching and research staff at the University of Ghana and advocates for academic freedom and better conditions of service.",
+    },
+    {
+      saved: "Our branch promotes teaching and research.",
+      expected: "Our branch promotes teaching and research.",
+    },
+    {
+      saved: "The UG UTAG branch promotes academic freedom.",
+      expected: "The UTAG UG branch promotes academic freedom.",
+    },
+  ])("displays an appropriate description for $saved", async ({ saved, expected }) => {
+    vi.mocked(publicApiResult)
+      .mockResolvedValueOnce({
+        data: { "site.footer": { membership_note: saved } },
+        unavailable: false,
+      })
+      .mockResolvedValueOnce({ data: {}, unavailable: false });
+
+    const { footer } = await getPublicSite();
+
+    expect(footer.membership_note).toBe(expected);
   });
 });
